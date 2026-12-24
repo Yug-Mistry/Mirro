@@ -94,8 +94,7 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
   const [selectedColor, setSelectedColor] = useState<string>('#FEF08A');
   const [editingObj, setEditingObj] = useState<BoardObject | null>(null);
   const [editingText, setEditingText] = useState('');
-  const [showTemplates, setShowTemplates] = useState(false);
-  const [showExport, setShowExport] = useState(false);
+  const [openMenu, setOpenMenu] = useState<'templates' | 'export' | null>(null);
   const [activeDrawer, setActiveDrawer] = useState<DrawerTab>(null);
   const [aiEventTick, setAiEventTick] = useState(0);
   const [voiceListening, setVoiceListening] = useState(false);
@@ -301,6 +300,39 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
     scheduleRender();
   }, [scheduleRender]);
 
+  // Attach non-passive wheel listener so Shift+Wheel horizontal pan, trackpad deltaX, and Ctrl+Wheel zoom work cleanly
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const cam = cameraRef.current;
+      if (e.ctrlKey || e.metaKey) {
+        const factor = e.deltaY < 0 ? 1.1 : 0.91;
+        const nextZoom = Math.min(Math.max(cam.zoom * factor, 0.1), 4);
+        const wx = (e.clientX - cam.x) / cam.zoom;
+        const wy = (e.clientY - cam.y) / cam.zoom;
+        cameraRef.current = {
+          x: e.clientX - wx * nextZoom,
+          y: e.clientY - wy * nextZoom,
+          zoom: nextZoom,
+        };
+        setZoomPct(Math.round(nextZoom * 100));
+      } else {
+        const dx = e.shiftKey && e.deltaX === 0 ? e.deltaY : e.deltaX;
+        const dy = e.shiftKey && e.deltaX === 0 ? 0 : e.deltaY;
+        cameraRef.current = {
+          ...cam,
+          x: cam.x - dx,
+          y: cam.y - dy,
+        };
+      }
+      scheduleRender();
+    };
+    canvas.addEventListener('wheel', onWheel, { passive: false });
+    return () => canvas.removeEventListener('wheel', onWheel);
+  }, [scheduleRender]);
+
   // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -309,6 +341,11 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
         if (e.key === 'Escape') {
           commitEditingText();
         }
+        return;
+      }
+
+      if (e.key === 'Escape') {
+        setOpenMenu(null);
         return;
       }
 
@@ -366,6 +403,7 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (editingObj) commitEditingText();
+    if (openMenu) setOpenMenu(null);
 
     const sx = e.clientX;
     const sy = e.clientY;
@@ -579,30 +617,6 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
     scheduleRender();
   };
 
-  const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
-    e.preventDefault();
-    const cam = cameraRef.current;
-    if (e.ctrlKey || e.metaKey) {
-      const factor = e.deltaY < 0 ? 1.1 : 0.91;
-      const nextZoom = Math.min(Math.max(cam.zoom * factor, 0.1), 4);
-      const wx = (e.clientX - cam.x) / cam.zoom;
-      const wy = (e.clientY - cam.y) / cam.zoom;
-      cameraRef.current = {
-        x: e.clientX - wx * nextZoom,
-        y: e.clientY - wy * nextZoom,
-        zoom: nextZoom,
-      };
-      setZoomPct(Math.round(nextZoom * 100));
-    } else {
-      cameraRef.current = {
-        ...cam,
-        x: cam.x - e.deltaX,
-        y: cam.y - e.deltaY,
-      };
-    }
-    scheduleRender();
-  };
-
   const handleApplyColor = (color: string) => {
     setSelectedColor(color);
     for (const id of selectedIdsRef.current) {
@@ -705,8 +719,12 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
         onDoubleClick={handleDoubleClick}
-        onWheel={handleWheel}
-        style={{ display: 'block', cursor: tool === 'select' ? 'default' : 'crosshair' }}
+        style={{
+          display: 'block',
+          cursor: tool === 'select' ? 'default' : 'crosshair',
+          touchAction: 'none',
+          overscrollBehavior: 'none',
+        }}
       />
 
       {editingObj && editorStyle && (
@@ -783,10 +801,13 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
           </button>
 
           <div style={{ position: 'relative' }}>
-            <button className="icon-btn" onClick={() => setShowTemplates((v) => !v)}>
+            <button
+              className={`icon-btn ${openMenu === 'templates' ? 'active' : ''}`}
+              onClick={() => setOpenMenu((m) => (m === 'templates' ? null : 'templates'))}
+            >
               Templates
             </button>
-            {showTemplates && (
+            {openMenu === 'templates' && (
               <div
                 className="floating-panel"
                 style={{
@@ -805,7 +826,7 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
                   style={{ justifyContent: 'flex-start' }}
                   onClick={() => {
                     collabRef.current?.insertObjectsBatch(buildRetroTemplate(120, 120));
-                    setShowTemplates(false);
+                    setOpenMenu(null);
                     handleFitToScreen();
                   }}
                 >
@@ -816,7 +837,7 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
                   style={{ justifyContent: 'flex-start' }}
                   onClick={() => {
                     collabRef.current?.insertObjectsBatch(buildUserJourneyTemplate(120, 120));
-                    setShowTemplates(false);
+                    setOpenMenu(null);
                     handleFitToScreen();
                   }}
                 >
@@ -827,10 +848,13 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
           </div>
 
           <div style={{ position: 'relative' }}>
-            <button className="icon-btn" onClick={() => setShowExport((v) => !v)}>
+            <button
+              className={`icon-btn ${openMenu === 'export' ? 'active' : ''}`}
+              onClick={() => setOpenMenu((m) => (m === 'export' ? null : 'export'))}
+            >
               Export
             </button>
-            {showExport && (
+            {openMenu === 'export' && (
               <div
                 className="floating-panel"
                 style={{
@@ -849,7 +873,7 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
                   style={{ justifyContent: 'flex-start' }}
                   onClick={() => {
                     exportPng(Array.from(objectsByIdRef.current.values()));
-                    setShowExport(false);
+                    setOpenMenu(null);
                   }}
                 >
                   PNG Image
@@ -859,7 +883,7 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
                   style={{ justifyContent: 'flex-start' }}
                   onClick={() => {
                     exportSvg(Array.from(objectsByIdRef.current.values()));
-                    setShowExport(false);
+                    setOpenMenu(null);
                   }}
                 >
                   SVG Vector
@@ -869,7 +893,7 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
                   style={{ justifyContent: 'flex-start' }}
                   onClick={() => {
                     exportPdf(Array.from(objectsByIdRef.current.values()));
-                    setShowExport(false);
+                    setOpenMenu(null);
                   }}
                 >
                   PDF Document
@@ -880,7 +904,10 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
 
           <button
             className={`icon-btn ${voiceListening ? 'active' : ''}`}
-            onClick={handleVoiceToSticky}
+            onClick={() => {
+              setOpenMenu(null);
+              handleVoiceToSticky();
+            }}
             title="Voice to Sticky Note"
           >
             {voiceListening ? 'Listening…' : 'Voice'}
@@ -888,19 +915,28 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
 
           <button
             className={`icon-btn ${activeDrawer === 'comments' ? 'active' : ''}`}
-            onClick={() => setActiveDrawer((d) => (d === 'comments' ? null : 'comments'))}
+            onClick={() => {
+              setOpenMenu(null);
+              setActiveDrawer((d) => (d === 'comments' ? null : 'comments'));
+            }}
           >
             Comments
           </button>
           <button
             className={`icon-btn ${activeDrawer === 'history' ? 'active' : ''}`}
-            onClick={() => setActiveDrawer((d) => (d === 'history' ? null : 'history'))}
+            onClick={() => {
+              setOpenMenu(null);
+              setActiveDrawer((d) => (d === 'history' ? null : 'history'));
+            }}
           >
             History
           </button>
           <button
             className={`icon-btn ${activeDrawer === 'ai' ? 'active' : ''}`}
-            onClick={() => setActiveDrawer((d) => (d === 'ai' ? null : 'ai'))}
+            onClick={() => {
+              setOpenMenu(null);
+              setActiveDrawer((d) => (d === 'ai' ? null : 'ai'));
+            }}
           >
             AI
           </button>
