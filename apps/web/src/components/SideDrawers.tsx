@@ -195,7 +195,14 @@ export function SideDrawers({
                 value={aiPrompt}
                 onChange={(e) => setAiPrompt(e.target.value)}
                 placeholder="Describe diagram..."
-                style={{ padding: '7px 10px', borderRadius: 8, border: '1px solid var(--border)', fontSize: 12 }}
+                style={{
+                  padding: '7px 10px',
+                  borderRadius: 8,
+                  border: '1px solid var(--border)',
+                  background: 'var(--surface)',
+                  color: 'var(--text)',
+                  fontSize: 12,
+                }}
               />
               <button
                 className="primary-btn"
@@ -244,7 +251,7 @@ export function SideDrawers({
                   <span>{job.jobType.replace(/_/g, ' ')}</span>
                   <span style={{ fontSize: 11, color: 'var(--muted)' }}>{job.status}</span>
                 </div>
-                <div style={{ height: 5, borderRadius: 99, background: '#e2e8f0', overflow: 'hidden' }}>
+                <div style={{ height: 5, borderRadius: 99, background: 'var(--hover-bg)', overflow: 'hidden' }}>
                   <div
                     style={{
                       width: `${job.progress}%`,
@@ -273,11 +280,12 @@ export function SideDrawers({
             {notifications.length > 0 && (
               <div
                 style={{
-                  background: '#eff6ff',
-                  border: '1px solid #bfdbfe',
+                  background: 'var(--accent-soft)',
+                  border: '1px solid var(--border)',
                   borderRadius: 8,
                   padding: 8,
                   fontSize: 12,
+                  color: 'var(--text)',
                 }}
               >
                 <div style={{ fontWeight: 600, marginBottom: 4 }}>
@@ -306,7 +314,14 @@ export function SideDrawers({
                 placeholder={`Comment on ${selectedIds[0] ? 'selected object' : 'board'} (use @name)...`}
                 value={commentBody}
                 onChange={(e) => setCommentBody(e.target.value)}
-                style={{ padding: 8, borderRadius: 8, border: '1px solid var(--border)', fontSize: 12 }}
+                style={{
+                  padding: 8,
+                  borderRadius: 8,
+                  border: '1px solid var(--border)',
+                  background: 'var(--surface)',
+                  color: 'var(--text)',
+                  fontSize: 12,
+                }}
               />
               <button className="primary-btn" style={{ height: 32 }} onClick={() => void handlePostComment()}>
                 Post Comment
@@ -358,7 +373,16 @@ export function SideDrawers({
                 value={versionLabel}
                 onChange={(e) => setVersionLabel(e.target.value)}
                 placeholder="Version name..."
-                style={{ flex: 1, minWidth: 0, padding: '7px 10px', borderRadius: 8, border: '1px solid var(--border)', fontSize: 12 }}
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  padding: '7px 10px',
+                  borderRadius: 8,
+                  border: '1px solid var(--border)',
+                  background: 'var(--surface)',
+                  color: 'var(--text)',
+                  fontSize: 12,
+                }}
               />
               <button className="primary-btn" style={{ height: 32 }} onClick={() => void handleSaveVersion()}>
                 Save

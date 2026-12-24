@@ -32,7 +32,7 @@ export function AuthPage({ user, onAuthenticated, onOpenBoard, onLogout }: AuthP
           setSelectedWs(res.workspaces[0].id);
         }
       })
-      .catch(() => {});
+      .catch(() => { });
   }, [user]);
 
   useEffect(() => {
@@ -40,7 +40,7 @@ export function AuthPage({ user, onAuthenticated, onOpenBoard, onLogout }: AuthP
     api
       .listBoards(selectedWs)
       .then((res) => setBoards(res.boards))
-      .catch(() => {});
+      .catch(() => { });
   }, [selectedWs]);
 
   const handleAuthSubmit = async (e: React.FormEvent) => {
@@ -93,7 +93,7 @@ export function AuthPage({ user, onAuthenticated, onOpenBoard, onLogout }: AuthP
           height: '100vh',
           display: 'grid',
           placeItems: 'center',
-          background: 'linear-gradient(135deg, #f8fafc 0%, #e0e7ff 100%)',
+          background: 'var(--bg)',
         }}
       >
         <div className="floating-panel" style={{ width: 380, padding: 28 }}>

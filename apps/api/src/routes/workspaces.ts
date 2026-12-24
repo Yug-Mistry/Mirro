@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import bcrypt from 'bcryptjs';
 import { and, eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import {
@@ -159,7 +160,7 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
             role: parsed.data.role,
           }),
         },
-      ).catch(() => {});
+      ).catch(() => { });
 
       return reply.code(200).send({
         board_id: request.params.boardId,
@@ -222,10 +223,22 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
     }
 
     const guestId = crypto.randomUUID();
+    const guestEmail = `guest-${guestId}@mirro.local`;
+    const guestName = `Guest (${link.role})`;
+    const guestPassHash = await bcrypt.hash(crypto.randomBytes(16).toString('hex'), 6);
+
+    // Persist guest row in users so FK constraints (comments, ai_jobs, snapshots) succeed
+    await db.insert(users).values({
+      id: guestId,
+      email: guestEmail,
+      name: guestName,
+      passwordHash: guestPassHash,
+    });
+
     const jwt = await signToken({
       sub: guestId,
-      email: `guest-${guestId}@mirro.local`,
-      name: `Guest (${link.role})`,
+      email: guestEmail,
+      name: guestName,
       isGuest: true,
       guestBoardId: link.boardId,
       guestRole: link.role,

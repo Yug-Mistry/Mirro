@@ -24,6 +24,7 @@ export interface RenderOptions {
   remoteAwareness: Map<number, AwarenessUserState>;
   localClientId: number;
   editingId: string | null;
+  theme?: 'light' | 'dark';
 }
 
 function drawRoundedRect(
@@ -49,6 +50,7 @@ function drawDotGrid(
   width: number,
   height: number,
   camera: Camera,
+  isDark: boolean,
 ): void {
   const spacing = camera.zoom < 0.4 ? 120 : 32;
   const step = spacing * camera.zoom;
@@ -57,7 +59,7 @@ function drawDotGrid(
   const offsetX = ((camera.x % step) + step) % step;
   const offsetY = ((camera.y % step) + step) % step;
 
-  ctx.fillStyle = '#cbd5e1';
+  ctx.fillStyle = isDark ? '#334155' : '#cbd5e1';
   const dotSize = camera.zoom < 0.6 ? 1 : 1.5;
 
   for (let x = offsetX; x < width; x += step) {
@@ -82,13 +84,16 @@ export function renderBoard(opts: RenderOptions): void {
     remoteAwareness,
     localClientId,
     editingId,
+    theme = 'light',
   } = opts;
 
+  const isDark = theme === 'dark';
+
   ctx.clearRect(0, 0, width, height);
-  ctx.fillStyle = '#f8fafc';
+  ctx.fillStyle = isDark ? '#0f172a' : '#f8fafc';
   ctx.fillRect(0, 0, width, height);
 
-  drawDotGrid(ctx, width, height, camera);
+  drawDotGrid(ctx, width, height, camera, isDark);
 
   // Viewport culling via rbush
   const topLeft = screenToWorld(0, 0, camera);
@@ -249,7 +254,7 @@ export function renderBoard(opts: RenderOptions): void {
         if (!lowDetail && !isEditing) {
           const fontSize = 18;
           ctx.font = `600 ${fontSize}px Inter, system-ui, sans-serif`;
-          ctx.fillStyle = '#0f172a';
+          ctx.fillStyle = isDark ? '#f1f5f9' : '#0f172a';
           ctx.textBaseline = 'top';
           const lines = textCache.getWrappedLines(
             ctx,
@@ -269,10 +274,16 @@ export function renderBoard(opts: RenderOptions): void {
 
       case 'connector': {
         const { x1, y1, x2, y2 } = getConnectorEndpoints(obj, objectsById);
+        const connColor =
+          obj.color && !(isDark && obj.color === '#475569')
+            ? obj.color
+            : isDark
+              ? '#cbd5e1'
+              : '#475569';
         ctx.beginPath();
         ctx.moveTo(x1, y1);
         ctx.lineTo(x2, y2);
-        ctx.strokeStyle = obj.color ?? '#475569';
+        ctx.strokeStyle = connColor;
         ctx.lineWidth = 2;
         ctx.stroke();
 
@@ -290,7 +301,7 @@ export function renderBoard(opts: RenderOptions): void {
             y2 - headLen * Math.sin(angle + Math.PI / 6),
           );
           ctx.closePath();
-          ctx.fillStyle = obj.color ?? '#475569';
+          ctx.fillStyle = connColor;
           ctx.fill();
 
           if (obj.text) {

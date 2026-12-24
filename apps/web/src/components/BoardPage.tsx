@@ -118,6 +118,15 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
   const [aiEventTick, setAiEventTick] = useState(0);
   const [voiceListening, setVoiceListening] = useState(false);
   const [boardRole, setBoardRole] = useState<'owner' | 'editor' | 'commenter' | 'viewer' | null>(null);
+  const [accessDenied, setAccessDenied] = useState(false);
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    try {
+      return localStorage.getItem('mirro_theme') === 'dark' ? 'dark' : 'light';
+    } catch {
+      return 'light';
+    }
+  });
+  const themeRef = useRef<'light' | 'dark'>(theme);
   const [shareMsg, setShareMsg] = useState<string | null>(null);
   const [objectCount, setObjectCount] = useState(0);
 
@@ -150,6 +159,7 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
         remoteAwareness: awarenessRef.current,
         localClientId: collabRef.current?.doc.clientID ?? -1,
         editingId: editingIdRef.current,
+        theme: themeRef.current,
       });
       ctx.restore();
     });
@@ -166,16 +176,32 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
     scheduleRender();
   }, [scheduleRender]);
 
-  // Fetch caller's board role (for owner-only Clear button)
+  // Sync theme to document root + localStorage and redraw canvas
+  useEffect(() => {
+    themeRef.current = theme;
+    document.documentElement.dataset.theme = theme;
+    try {
+      localStorage.setItem('mirro_theme', theme);
+    } catch {
+      // ignore storage errors
+    }
+    scheduleRender();
+  }, [theme, scheduleRender]);
+
+  // Fetch caller's board role (for owner-only Clear button and access check)
   useEffect(() => {
     let active = true;
+    setAccessDenied(false);
     api
       .getMyBoardRole(boardId)
       .then((res) => {
         if (active) setBoardRole(res.role);
       })
       .catch(() => {
-        if (active) setBoardRole(null);
+        if (active) {
+          setBoardRole(null);
+          setAccessDenied(true);
+        }
       });
     return () => {
       active = false;
@@ -850,7 +876,13 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
           top: `${pos.y}px`,
           width: `${Math.max(80, editingObj.w * cameraRef.current.zoom)}px`,
           height: `${Math.max(40, editingObj.h * cameraRef.current.zoom)}px`,
-          background: editingObj.type === 'text' ? 'rgba(255,255,255,0.9)' : editingObj.color ?? '#FEF08A',
+          background:
+            editingObj.type === 'text'
+              ? theme === 'dark'
+                ? 'rgba(15,23,42,0.92)'
+                : 'rgba(255,255,255,0.92)'
+              : editingObj.color ?? '#FEF08A',
+          color: editingObj.type === 'text' ? 'var(--text)' : '#0f172a',
           fontSize: `${Math.max(12, 14 * cameraRef.current.zoom)}px`,
         };
       })()
@@ -923,7 +955,9 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
               fontWeight: 500,
               padding: '3px 10px',
               borderRadius: 999,
-              background: '#f1f5f9',
+              background: 'var(--hover-bg)',
+              color: 'var(--text)',
+              border: '1px solid var(--border)',
             }}
           >
             <span
@@ -1104,6 +1138,14 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
             </button>
           )}
 
+          <button
+            className="icon-btn"
+            onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+            title="Toggle dark/light mode"
+          >
+            {theme === 'dark' ? 'Light' : 'Dark'}
+          </button>
+
           <button className="icon-btn" onClick={handleFitToScreen}>
             {zoomPct}%
           </button>
@@ -1215,6 +1257,29 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
         }
         lastAiEventTick={aiEventTick}
       />
+
+      {accessDenied && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15, 23, 42, 0.55)',
+            display: 'grid',
+            placeItems: 'center',
+            zIndex: 80,
+          }}
+        >
+          <div className="floating-panel" style={{ padding: 24, maxWidth: 360, textAlign: 'center' }}>
+            <div style={{ fontWeight: 700, marginBottom: 8 }}>No access to this board</div>
+            <div style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 16 }}>
+              This board belongs to another account or share link. Sign in with an authorized account or reopen the share link.
+            </div>
+            <button className="primary-btn" onClick={onBack}>
+              Back to Boards
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
