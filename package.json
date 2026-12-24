@@ -1,0 +1,22 @@
+{
+  "name": "mirro",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.0.0",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev:api": "pnpm --filter @mirro/api dev",
+    "dev:sync": "pnpm --filter @mirro/sync dev",
+    "dev:worker": "pnpm --filter @mirro/worker dev",
+    "dev:web": "pnpm --filter @mirro/web dev",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "db:migrate": "pnpm --filter @mirro/api db:migrate"
+  },
+  "devDependencies": {
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2"
+  }
+}
