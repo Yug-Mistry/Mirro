@@ -1,0 +1,370 @@
+import { LAYER_RANK, type BoardObject } from '@mirro/shared';
+import type { AwarenessUserState } from '../collab/yjsClient';
+import type { SpatialIndex } from './spatialIndex';
+import type { TextWrapCache } from './textCache';
+import {
+  getConnectorEndpoints,
+  getHandlePositions,
+  screenToWorld,
+  type Camera,
+  type Rect,
+} from './types';
+
+export interface RenderOptions {
+  ctx: CanvasRenderingContext2D;
+  width: number;
+  height: number;
+  camera: Camera;
+  objectsById: Map<string, BoardObject>;
+  spatialIndex: SpatialIndex;
+  textCache: TextWrapCache;
+  selectedIds: Set<string>;
+  marqueeRect: Rect | null;
+  remoteAwareness: Map<number, AwarenessUserState>;
+  localClientId: number;
+  editingId: string | null;
+}
+
+function drawRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+): void {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.arcTo(x + w, y, x + w, y + h, radius);
+  ctx.arcTo(x + w, y + h, x, y + h, radius);
+  ctx.arcTo(x, y + h, x, y, radius);
+  ctx.arcTo(x, y, x + w, y, radius);
+  ctx.closePath();
+}
+
+function drawDotGrid(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  camera: Camera,
+): void {
+  const spacing = camera.zoom < 0.4 ? 120 : 32;
+  const step = spacing * camera.zoom;
+  if (step < 10) return;
+
+  const offsetX = ((camera.x % step) + step) % step;
+  const offsetY = ((camera.y % step) + step) % step;
+
+  ctx.fillStyle = '#cbd5e1';
+  const dotSize = camera.zoom < 0.6 ? 1 : 1.5;
+
+  for (let x = offsetX; x < width; x += step) {
+    for (let y = offsetY; y < height; y += step) {
+      ctx.fillRect(x, y, dotSize, dotSize);
+    }
+  }
+}
+
+export function renderBoard(opts: RenderOptions): void {
+  const {
+    ctx,
+    width,
+    height,
+    camera,
+    objectsById,
+    spatialIndex,
+    textCache,
+    selectedIds,
+    marqueeRect,
+    remoteAwareness,
+    localClientId,
+    editingId,
+  } = opts;
+
+  ctx.clearRect(0, 0, width, height);
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillRect(0, 0, width, height);
+
+  drawDotGrid(ctx, width, height, camera);
+
+  // Viewport culling via rbush
+  const topLeft = screenToWorld(0, 0, camera);
+  const bottomRight = screenToWorld(width, height, camera);
+  const visibleIds = new Set(
+    spatialIndex.queryRect({
+      x: topLeft.x,
+      y: topLeft.y,
+      w: bottomRight.x - topLeft.x,
+      h: bottomRight.y - topLeft.y,
+    }),
+  );
+
+  // Ensure bound connectors are included even if their stored x/y/w/h lags behind endpoints
+  objectsById.forEach((obj) => {
+    if (obj.type === 'connector' && (obj.fromId || obj.toId)) {
+      visibleIds.add(obj.id);
+    }
+  });
+
+  const visibleObjects: BoardObject[] = [];
+  for (const id of visibleIds) {
+    const obj = objectsById.get(id);
+    if (obj) visibleObjects.push(obj);
+  }
+
+  visibleObjects.sort((a, b) => {
+    const layerDiff = LAYER_RANK[a.type] - LAYER_RANK[b.type];
+    if (layerDiff !== 0) return layerDiff;
+    const zDiff = (a.zIndex ?? 0) - (b.zIndex ?? 0);
+    if (zDiff !== 0) return zDiff;
+    return a.id.localeCompare(b.id);
+  });
+
+  const lowDetail = camera.zoom < 0.35;
+
+  ctx.save();
+  ctx.translate(camera.x, camera.y);
+  ctx.scale(camera.zoom, camera.zoom);
+
+  for (const obj of visibleObjects) {
+    const isEditing = editingId === obj.id;
+    switch (obj.type) {
+      case 'frame': {
+        drawRoundedRect(ctx, obj.x, obj.y, obj.w, obj.h, 12);
+        ctx.fillStyle = obj.color ?? 'rgba(241, 245, 249, 0.72)';
+        ctx.fill();
+        ctx.lineWidth = 1.5 / Math.max(camera.zoom, 0.25);
+        ctx.strokeStyle = '#94a3b8';
+        ctx.stroke();
+
+        if (!lowDetail && !isEditing && obj.text) {
+          ctx.font = '600 14px Inter, system-ui, sans-serif';
+          ctx.fillStyle = '#334155';
+          ctx.textBaseline = 'top';
+          ctx.fillText(obj.text, obj.x + 12, obj.y + 10, obj.w - 24);
+        }
+        break;
+      }
+
+      case 'sticky': {
+        // Flat crisp offset shadow (NO shadowBlur — preserves 60 FPS at 2,000 objects)
+        if (!lowDetail) {
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.08)';
+          drawRoundedRect(ctx, obj.x + 3, obj.y + 4, obj.w, obj.h, 8);
+          ctx.fill();
+        }
+        drawRoundedRect(ctx, obj.x, obj.y, obj.w, obj.h, 8);
+        ctx.fillStyle = obj.color ?? '#FEF08A';
+        ctx.fill();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = 'rgba(15, 23, 42, 0.12)';
+        ctx.stroke();
+
+        if (!lowDetail && !isEditing && obj.text) {
+          const fontSize = 14;
+          ctx.font = `500 ${fontSize}px Inter, system-ui, sans-serif`;
+          ctx.fillStyle = '#1e293b';
+          ctx.textBaseline = 'top';
+          const lines = textCache.getWrappedLines(ctx, obj.id, obj.text, obj.w - 24, fontSize);
+          const lineH = fontSize * 1.4;
+          let ty = obj.y + 12;
+          for (const line of lines) {
+            if (ty + lineH > obj.y + obj.h - 8) break;
+            ctx.fillText(line, obj.x + 12, ty);
+            ty += lineH;
+          }
+        }
+        break;
+      }
+
+      case 'rect': {
+        drawRoundedRect(ctx, obj.x, obj.y, obj.w, obj.h, 8);
+        ctx.fillStyle = obj.color ?? '#FFFFFF';
+        ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = '#334155';
+        ctx.stroke();
+
+        if (!lowDetail && !isEditing && obj.text) {
+          const fontSize = 14;
+          ctx.font = `500 ${fontSize}px Inter, system-ui, sans-serif`;
+          ctx.fillStyle = '#0f172a';
+          ctx.textBaseline = 'middle';
+          const lines = textCache.getWrappedLines(ctx, obj.id, obj.text, obj.w - 20, fontSize);
+          const lineH = fontSize * 1.35;
+          const totalH = lines.length * lineH;
+          let ty = obj.y + (obj.h - totalH) / 2 + lineH / 2;
+          for (const line of lines) {
+            const tw = ctx.measureText(line).width;
+            ctx.fillText(line, obj.x + (obj.w - tw) / 2, ty);
+            ty += lineH;
+          }
+        }
+        break;
+      }
+
+      case 'ellipse': {
+        ctx.beginPath();
+        ctx.ellipse(
+          obj.x + obj.w / 2,
+          obj.y + obj.h / 2,
+          Math.abs(obj.w / 2),
+          Math.abs(obj.h / 2),
+          0,
+          0,
+          Math.PI * 2,
+        );
+        ctx.fillStyle = obj.color ?? '#DBEAFE';
+        ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = '#2563eb';
+        ctx.stroke();
+
+        if (!lowDetail && !isEditing && obj.text) {
+          const fontSize = 13;
+          ctx.font = `500 ${fontSize}px Inter, system-ui, sans-serif`;
+          ctx.fillStyle = '#1e3a8a';
+          ctx.textBaseline = 'middle';
+          const lines = textCache.getWrappedLines(ctx, obj.id, obj.text, obj.w * 0.72, fontSize);
+          const lineH = fontSize * 1.3;
+          const totalH = lines.length * lineH;
+          let ty = obj.y + (obj.h - totalH) / 2 + lineH / 2;
+          for (const line of lines) {
+            const tw = ctx.measureText(line).width;
+            ctx.fillText(line, obj.x + (obj.w - tw) / 2, ty);
+            ty += lineH;
+          }
+        }
+        break;
+      }
+
+      case 'text': {
+        if (!lowDetail && !isEditing) {
+          const fontSize = 18;
+          ctx.font = `600 ${fontSize}px Inter, system-ui, sans-serif`;
+          ctx.fillStyle = '#0f172a';
+          ctx.textBaseline = 'top';
+          const lines = textCache.getWrappedLines(
+            ctx,
+            obj.id,
+            obj.text || 'Text',
+            obj.w,
+            fontSize,
+          );
+          let ty = obj.y + 4;
+          for (const line of lines) {
+            ctx.fillText(line, obj.x, ty);
+            ty += fontSize * 1.35;
+          }
+        }
+        break;
+      }
+
+      case 'connector': {
+        const { x1, y1, x2, y2 } = getConnectorEndpoints(obj, objectsById);
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.strokeStyle = obj.color ?? '#475569';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        if (!lowDetail) {
+          const angle = Math.atan2(y2 - y1, x2 - x1);
+          const headLen = 10;
+          ctx.beginPath();
+          ctx.moveTo(x2, y2);
+          ctx.lineTo(
+            x2 - headLen * Math.cos(angle - Math.PI / 6),
+            y2 - headLen * Math.sin(angle - Math.PI / 6),
+          );
+          ctx.lineTo(
+            x2 - headLen * Math.cos(angle + Math.PI / 6),
+            y2 - headLen * Math.sin(angle + Math.PI / 6),
+          );
+          ctx.closePath();
+          ctx.fillStyle = obj.color ?? '#475569';
+          ctx.fill();
+
+          if (obj.text) {
+            const mx = (x1 + x2) / 2;
+            const my = (y1 + y2) / 2;
+            ctx.font = '500 12px Inter, system-ui, sans-serif';
+            const tw = ctx.measureText(obj.text).width;
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(mx - tw / 2 - 4, my - 9, tw + 8, 18);
+            ctx.fillStyle = '#334155';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(obj.text, mx - tw / 2, my);
+          }
+        }
+        break;
+      }
+    }
+
+    // Selection highlight
+    if (selectedIds.has(obj.id) && obj.type !== 'connector') {
+      ctx.save();
+      ctx.strokeStyle = '#2563eb';
+      ctx.lineWidth = 2 / Math.max(camera.zoom, 0.25);
+      ctx.strokeRect(obj.x - 2, obj.y - 2, obj.w + 4, obj.h + 4);
+
+      if (selectedIds.size === 1) {
+        const handleSize = 8 / Math.max(camera.zoom, 0.25);
+        for (const h of getHandlePositions(obj)) {
+          ctx.fillStyle = '#ffffff';
+          ctx.strokeStyle = '#2563eb';
+          ctx.lineWidth = 1.5 / Math.max(camera.zoom, 0.25);
+          ctx.fillRect(h.x - handleSize / 2, h.y - handleSize / 2, handleSize, handleSize);
+          ctx.strokeRect(h.x - handleSize / 2, h.y - handleSize / 2, handleSize, handleSize);
+        }
+      }
+      ctx.restore();
+    }
+  }
+
+  // Marquee selection box
+  if (marqueeRect) {
+    ctx.fillStyle = 'rgba(37, 99, 235, 0.1)';
+    ctx.strokeStyle = '#2563eb';
+    ctx.lineWidth = 1 / Math.max(camera.zoom, 0.25);
+    ctx.fillRect(marqueeRect.x, marqueeRect.y, marqueeRect.w, marqueeRect.h);
+    ctx.strokeRect(marqueeRect.x, marqueeRect.y, marqueeRect.w, marqueeRect.h);
+  }
+
+  ctx.restore();
+
+  // Remote live cursors (drawn in screen space so labels remain crisp at any zoom)
+  remoteAwareness.forEach((state, clientId) => {
+    if (clientId === localClientId || !state.cursor || !state.user) return;
+    const sx = state.cursor.x * camera.zoom + camera.x;
+    const sy = state.cursor.y * camera.zoom + camera.y;
+    const color = state.user.color || '#2563eb';
+
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(0, 16);
+    ctx.lineTo(5, 12);
+    ctx.lineTo(12, 12);
+    ctx.closePath();
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    const label = state.user.name || 'User';
+    ctx.font = '600 11px Inter, system-ui, sans-serif';
+    const tw = ctx.measureText(label).width;
+    drawRoundedRect(ctx, 10, 14, tw + 12, 20, 6);
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, 16, 24);
+    ctx.restore();
+  });
+}
