@@ -2,6 +2,7 @@ import cors from '@fastify/cors';
 import Fastify from 'fastify';
 import { pool } from './db/index.js';
 import { env, isEvalHooksEnabled } from './env.js';
+import { aiRoutes } from './routes/ai.js';
 import { authRoutes } from './routes/auth.js';
 import { evalRoutes } from './routes/eval.js';
 import { healthRoutes } from './routes/health.js';
@@ -22,6 +23,7 @@ await app.register(healthRoutes);
 await app.register(authRoutes);
 await app.register(workspaceRoutes);
 await app.register(objectRoutes);
+await app.register(aiRoutes);
 
 if (isEvalHooksEnabled()) {
   app.log.warn('ENABLE_EVAL_HOOKS=true — mounting /api/eval/* routes');
