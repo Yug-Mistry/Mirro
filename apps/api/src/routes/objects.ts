@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import {
   canEditBoard,
+  canManageBoard,
   createObjectSchema,
   patchObjectSchema,
 } from '@mirro/shared';
@@ -96,6 +97,37 @@ export async function objectRoutes(app: FastifyInstance): Promise<void> {
             actorId: request.user!.sub,
             origin: `api:${request.user!.sub}`,
             patch: parsed.data,
+          }),
+        },
+      );
+      return reply.code(status).send(body);
+    },
+  );
+
+  app.get<{ Params: { boardId: string } }>(
+    '/api/boards/:boardId/role',
+    { preHandler: requireAuth },
+    async (request, reply) => {
+      const role = await requireBoardRole(request, reply, request.params.boardId, () => true);
+      if (!role) return;
+      return reply.code(200).send({ role });
+    },
+  );
+
+  app.post<{ Params: { boardId: string } }>(
+    '/api/boards/:boardId/clear',
+    { preHandler: requireAuth },
+    async (request, reply) => {
+      const role = await requireBoardRole(request, reply, request.params.boardId, canManageBoard);
+      if (!role) return;
+
+      const { status, body } = await proxyToSync(
+        `/internal/docs/${encodeURIComponent(request.params.boardId)}/clear`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            actorId: request.user!.sub,
+            origin: `api:${request.user!.sub}`,
           }),
         },
       );

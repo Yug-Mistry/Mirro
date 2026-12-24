@@ -222,4 +222,15 @@ export const api = {
       { method: 'POST' },
     );
   },
+  getMyBoardRole(boardId: string) {
+    return request<{ role: 'owner' | 'editor' | 'commenter' | 'viewer' }>(
+      `/api/boards/${encodeURIComponent(boardId)}/role`,
+    );
+  },
+  clearBoard(boardId: string) {
+    return request<{ cleared: number }>(
+      `/api/boards/${encodeURIComponent(boardId)}/clear`,
+      { method: 'POST' },
+    );
+  },
 };

@@ -1,6 +1,6 @@
 import type { BoardObject, BoardObjectType } from '@mirro/shared';
 
-export type Tool = 'select' | BoardObjectType;
+export type Tool = 'select' | 'hand' | BoardObjectType;
 
 export interface Camera {
   x: number;

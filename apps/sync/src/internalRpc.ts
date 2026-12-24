@@ -238,6 +238,24 @@ export async function registerInternalRpc(
   );
 
   app.post<{ Params: { boardId: string } }>(
+    '/internal/docs/:boardId/clear',
+    { preHandler: requireInternalSecret },
+    async (request, reply) => {
+      const schema = z.object({
+        actorId: z.string().min(1),
+        origin: z.string().min(1).optional(),
+      });
+      const parsed = schema.safeParse(request.body ?? {});
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'Invalid clear payload' });
+      }
+      const origin = parsed.data.origin ?? CRDT_ORIGIN.api(parsed.data.actorId);
+      const res = await docManager.clearBoard(request.params.boardId, origin);
+      return reply.code(200).send(res);
+    },
+  );
+
+  app.post<{ Params: { boardId: string } }>(
     '/internal/docs/:boardId/role-change',
     { preHandler: requireInternalSecret },
     async (request, reply) => {

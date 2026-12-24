@@ -419,6 +419,21 @@ export class DocManager {
     return true;
   }
 
+  public async clearBoard(boardId: string, origin: string): Promise<{ cleared: number }> {
+    const board = await this.getOrLoadBoard(boardId);
+    const keys: string[] = [];
+    board.objects.forEach((_val, key) => keys.push(key));
+    if (keys.length === 0) return { cleared: 0 };
+
+    board.doc.transact(() => {
+      for (const key of keys) {
+        board.objects.delete(key);
+      }
+    }, origin);
+
+    return { cleared: keys.length };
+  }
+
   /**
    * Commit-time AI batch writer:
    * - Skips updates to objects deleted while the LLM ran

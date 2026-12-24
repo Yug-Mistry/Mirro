@@ -32,6 +32,7 @@ const STICKY_COLORS = ['#FEF08A', '#BBF7D0', '#DBEAFE', '#FECACA', '#E9D5FF', '#
 
 const TOOL_BUTTONS: Array<{ tool: Tool; label: string; key: string }> = [
   { tool: 'select', label: 'Select', key: 'V' },
+  { tool: 'hand', label: 'Hand', key: 'H' },
   { tool: 'sticky', label: 'Sticky', key: 'S' },
   { tool: 'rect', label: 'Rect', key: 'R' },
   { tool: 'ellipse', label: 'Ellipse', key: 'O' },
@@ -98,6 +99,7 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
   const [activeDrawer, setActiveDrawer] = useState<DrawerTab>(null);
   const [aiEventTick, setAiEventTick] = useState(0);
   const [voiceListening, setVoiceListening] = useState(false);
+  const [boardRole, setBoardRole] = useState<'owner' | 'editor' | 'commenter' | 'viewer' | null>(null);
   const [shareMsg, setShareMsg] = useState<string | null>(null);
   const [objectCount, setObjectCount] = useState(0);
 
@@ -144,6 +146,22 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
     collabRef.current?.setSelection(Array.from(selectedIdsRef.current));
     scheduleRender();
   }, [scheduleRender]);
+
+  // Fetch caller's board role (for owner-only Clear button)
+  useEffect(() => {
+    let active = true;
+    api
+      .getMyBoardRole(boardId)
+      .then((res) => {
+        if (active) setBoardRole(res.role);
+      })
+      .catch(() => {
+        if (active) setBoardRole(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [boardId]);
 
   // Resize canvas to viewport * devicePixelRatio
   useEffect(() => {
@@ -375,6 +393,7 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
 
       const keyMap: Record<string, Tool> = {
         v: 'select',
+        h: 'hand',
         s: 'sticky',
         r: 'rect',
         o: 'ellipse',
@@ -409,7 +428,7 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
     const sy = e.clientY;
     const world = screenToWorld(sx, sy, cameraRef.current);
 
-    if (e.button === 1 || spaceDownRef.current) {
+    if (e.button === 1 || spaceDownRef.current || tool === 'hand') {
       interactionRef.current = {
         kind: 'pan',
         startX: sx,
@@ -671,6 +690,20 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
     recognition.start();
   };
 
+  const handleClearBoard = async () => {
+    if (!window.confirm('Clear all objects on this board for everyone?')) return;
+    try {
+      await api.clearBoard(boardId);
+      selectedIdsRef.current.clear();
+      syncSelectionState();
+      setShareMsg('Board cleared');
+      window.setTimeout(() => setShareMsg(null), 2000);
+    } catch (err) {
+      setShareMsg(err instanceof Error ? err.message : 'Clear failed');
+      window.setTimeout(() => setShareMsg(null), 2500);
+    }
+  };
+
   const handleShare = async () => {
     try {
       const res = await api.createShareLink(boardId, 'editor');
@@ -721,7 +754,7 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
         onDoubleClick={handleDoubleClick}
         style={{
           display: 'block',
-          cursor: tool === 'select' ? 'default' : 'crosshair',
+          cursor: tool === 'select' ? 'default' : tool === 'hand' ? 'grab' : 'crosshair',
           touchAction: 'none',
           overscrollBehavior: 'none',
         }}
@@ -940,6 +973,17 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
           >
             AI
           </button>
+
+          {boardRole === 'owner' && (
+            <button
+              className="icon-btn"
+              style={{ color: 'var(--danger)' }}
+              onClick={() => void handleClearBoard()}
+              title="Clear all objects (Owner only)"
+            >
+              Clear
+            </button>
+          )}
 
           <button className="icon-btn" onClick={handleFitToScreen}>
             {zoomPct}%
