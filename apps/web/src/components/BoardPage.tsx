@@ -7,6 +7,7 @@ import {
   type BoardObjectType,
 } from '@mirro/shared';
 import { api, type ApiUser } from '../api/client';
+import { exportPdf, exportPng, exportSvg } from '../canvas/export';
 import { renderBoard } from '../canvas/renderer';
 import { SpatialIndex } from '../canvas/spatialIndex';
 import { buildRetroTemplate, buildUserJourneyTemplate } from '../canvas/templates';
@@ -25,6 +26,7 @@ import {
   type AwarenessUserState,
   type ConnectionStatus,
 } from '../collab/yjsClient';
+import { SideDrawers, type DrawerTab } from './SideDrawers';
 
 const STICKY_COLORS = ['#FEF08A', '#BBF7D0', '#DBEAFE', '#FECACA', '#E9D5FF', '#FED7AA', '#FFFFFF'];
 
@@ -93,6 +95,10 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
   const [editingObj, setEditingObj] = useState<BoardObject | null>(null);
   const [editingText, setEditingText] = useState('');
   const [showTemplates, setShowTemplates] = useState(false);
+  const [showExport, setShowExport] = useState(false);
+  const [activeDrawer, setActiveDrawer] = useState<DrawerTab>(null);
+  const [aiEventTick, setAiEventTick] = useState(0);
+  const [voiceListening, setVoiceListening] = useState(false);
   const [shareMsg, setShareMsg] = useState<string | null>(null);
   const [objectCount, setObjectCount] = useState(0);
 
@@ -194,6 +200,11 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
         onAwarenessChange: (states) => {
           awarenessRef.current = states;
           scheduleRender();
+        },
+        onAppEvent: (evt) => {
+          if (evt.type === 'ai_progress' || evt.type === 'ai_complete' || evt.type === 'ai_undone') {
+            setAiEventTick((t) => t + 1);
+          }
         },
         onUndoStateChange: (undo, redo) => {
           setCanUndo(undo);
@@ -598,6 +609,52 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
     collabRef.current?.stopCapturing();
   };
 
+  const handleVoiceToSticky = () => {
+    const SpeechCtor =
+      (window as unknown as Record<string, unknown>).SpeechRecognition ??
+      (window as unknown as Record<string, unknown>).webkitSpeechRecognition;
+
+    if (typeof SpeechCtor !== 'function') {
+      setShareMsg('Voice requires Chrome/Edge');
+      window.setTimeout(() => setShareMsg(null), 2500);
+      return;
+    }
+
+    const recognition = new (SpeechCtor as new () => {
+      lang: string;
+      interimResults: boolean;
+      maxAlternatives: number;
+      onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+      onerror: (() => void) | null;
+      onend: (() => void) | null;
+      start: () => void;
+    })();
+
+    recognition.lang = 'en-US';
+    recognition.interimResults = false;
+    recognition.maxAlternatives = 1;
+    setVoiceListening(true);
+
+    recognition.onresult = (event) => {
+      const transcript = event.results[0]?.[0]?.transcript?.trim();
+      if (transcript) {
+        const center = screenToWorld(window.innerWidth / 2, window.innerHeight / 2, cameraRef.current);
+        collabRef.current?.createObject({
+          type: 'sticky',
+          x: Math.round(center.x - 100),
+          y: Math.round(center.y - 80),
+          w: 200,
+          h: 160,
+          text: transcript,
+          color: '#FEF08A',
+        });
+      }
+    };
+    recognition.onerror = () => setVoiceListening(false);
+    recognition.onend = () => setVoiceListening(false);
+    recognition.start();
+  };
+
   const handleShare = async () => {
     try {
       const res = await api.createShareLink(boardId, 'editor');
@@ -766,6 +823,85 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
             )}
           </div>
 
+          <div style={{ position: 'relative' }}>
+            <button className="icon-btn" onClick={() => setShowExport((v) => !v)}>
+              Export
+            </button>
+            {showExport && (
+              <div
+                className="floating-panel"
+                style={{
+                  position: 'absolute',
+                  top: 40,
+                  right: 0,
+                  padding: 6,
+                  minWidth: 130,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 2,
+                }}
+              >
+                <button
+                  className="icon-btn"
+                  style={{ justifyContent: 'flex-start' }}
+                  onClick={() => {
+                    exportPng(Array.from(objectsByIdRef.current.values()));
+                    setShowExport(false);
+                  }}
+                >
+                  PNG Image
+                </button>
+                <button
+                  className="icon-btn"
+                  style={{ justifyContent: 'flex-start' }}
+                  onClick={() => {
+                    exportSvg(Array.from(objectsByIdRef.current.values()));
+                    setShowExport(false);
+                  }}
+                >
+                  SVG Vector
+                </button>
+                <button
+                  className="icon-btn"
+                  style={{ justifyContent: 'flex-start' }}
+                  onClick={() => {
+                    exportPdf(Array.from(objectsByIdRef.current.values()));
+                    setShowExport(false);
+                  }}
+                >
+                  PDF Document
+                </button>
+              </div>
+            )}
+          </div>
+
+          <button
+            className={`icon-btn ${voiceListening ? 'active' : ''}`}
+            onClick={handleVoiceToSticky}
+            title="Voice to Sticky Note"
+          >
+            {voiceListening ? 'Listening…' : 'Voice'}
+          </button>
+
+          <button
+            className={`icon-btn ${activeDrawer === 'comments' ? 'active' : ''}`}
+            onClick={() => setActiveDrawer((d) => (d === 'comments' ? null : 'comments'))}
+          >
+            Comments
+          </button>
+          <button
+            className={`icon-btn ${activeDrawer === 'history' ? 'active' : ''}`}
+            onClick={() => setActiveDrawer((d) => (d === 'history' ? null : 'history'))}
+          >
+            History
+          </button>
+          <button
+            className={`icon-btn ${activeDrawer === 'ai' ? 'active' : ''}`}
+            onClick={() => setActiveDrawer((d) => (d === 'ai' ? null : 'ai'))}
+          >
+            AI
+          </button>
+
           <button className="icon-btn" onClick={handleFitToScreen}>
             {zoomPct}%
           </button>
@@ -848,6 +984,15 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
           </button>
         </div>
       )}
+
+      <SideDrawers
+        boardId={boardId}
+        activeTab={activeDrawer}
+        onClose={() => setActiveDrawer(null)}
+        selectedIds={Array.from(selectedIdsRef.current)}
+        existingObjectIds={new Set(objectsByIdRef.current.keys())}
+        lastAiEventTick={aiEventTick}
+      />
     </div>
   );
 }

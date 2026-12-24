@@ -46,6 +46,44 @@ export interface BoardDto {
   title: string;
 }
 
+export interface CommentDto {
+  id: string;
+  board_id: string;
+  object_id: string;
+  parent_id: string | null;
+  author_id: string;
+  author_name: string;
+  body: string;
+  resolved: boolean;
+  created_at: string;
+}
+
+export interface NotificationDto {
+  id: string;
+  boardId: string;
+  commentId: string | null;
+  type: string;
+  readAt: string | null;
+  createdAt: string;
+}
+
+export interface VersionDto {
+  id: string;
+  label: string | null;
+  is_version: boolean;
+  created_at: string;
+}
+
+export interface AiJobDto {
+  id: string;
+  jobType: string;
+  status: string;
+  progress: number;
+  stage: string;
+  errorMessage: string | null;
+  createdAt: string;
+}
+
 async function request<T>(path: string, init: RequestInit = {}, token?: string | null): Promise<T> {
   const authToken = token !== undefined ? token : getStoredToken();
   const headers: Record<string, string> = {
@@ -121,5 +159,67 @@ export const api = {
   },
   createEvalSession() {
     return request<EvalSessionResponse>('/api/eval/session', { method: 'POST' }, null);
+  },
+  listComments(boardId: string) {
+    return request<{ comments: CommentDto[] }>(`/api/boards/${encodeURIComponent(boardId)}/comments`);
+  },
+  createComment(boardId: string, object_id: string, body: string, parent_id?: string) {
+    return request<{ comment: CommentDto }>(`/api/boards/${encodeURIComponent(boardId)}/comments`, {
+      method: 'POST',
+      body: JSON.stringify({ object_id, body, parent_id }),
+    });
+  },
+  resolveComment(commentId: string, resolved: boolean) {
+    return request<{ comment: CommentDto }>(`/api/comments/${encodeURIComponent(commentId)}/resolve`, {
+      method: 'PATCH',
+      body: JSON.stringify({ resolved }),
+    });
+  },
+  listNotifications() {
+    return request<{ notifications: NotificationDto[] }>('/api/notifications');
+  },
+  markNotificationRead(id: string) {
+    return request<{ notification: NotificationDto }>(
+      `/api/notifications/${encodeURIComponent(id)}/read`,
+      { method: 'POST' },
+    );
+  },
+  listVersions(boardId: string) {
+    return request<{ versions: VersionDto[] }>(`/api/boards/${encodeURIComponent(boardId)}/versions`);
+  },
+  createVersion(boardId: string, label: string) {
+    return request<{ version: VersionDto }>(`/api/boards/${encodeURIComponent(boardId)}/versions`, {
+      method: 'POST',
+      body: JSON.stringify({ label }),
+    });
+  },
+  restoreVersion(boardId: string, snapshotId: string) {
+    return request<{ restored: boolean }>(
+      `/api/boards/${encodeURIComponent(boardId)}/versions/${encodeURIComponent(snapshotId)}/restore`,
+      { method: 'POST' },
+    );
+  },
+  listAiJobs(boardId: string) {
+    return request<{ jobs: AiJobDto[] }>(`/api/boards/${encodeURIComponent(boardId)}/ai/jobs`);
+  },
+  createAiJob(
+    boardId: string,
+    job_type: 'cluster_stickies' | 'text_to_diagram' | 'summarize_board' | 'critique_design',
+    input: Record<string, unknown>,
+  ) {
+    return request<{ job: AiJobDto }>(`/api/boards/${encodeURIComponent(boardId)}/ai/jobs`, {
+      method: 'POST',
+      body: JSON.stringify({
+        job_type,
+        idempotency_key: crypto.randomUUID(),
+        input,
+      }),
+    });
+  },
+  undoAiJob(boardId: string, jobId: string) {
+    return request<{ undone: boolean; already_undone?: boolean }>(
+      `/api/boards/${encodeURIComponent(boardId)}/ai/jobs/${encodeURIComponent(jobId)}/undo`,
+      { method: 'POST' },
+    );
   },
 };

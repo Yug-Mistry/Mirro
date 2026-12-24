@@ -4,9 +4,11 @@ import { pool } from './db/index.js';
 import { env, isEvalHooksEnabled } from './env.js';
 import { aiRoutes } from './routes/ai.js';
 import { authRoutes } from './routes/auth.js';
+import { commentRoutes } from './routes/comments.js';
 import { evalRoutes } from './routes/eval.js';
 import { healthRoutes } from './routes/health.js';
 import { objectRoutes } from './routes/objects.js';
+import { versionRoutes } from './routes/versions.js';
 import { workspaceRoutes } from './routes/workspaces.js';
 
 const app = Fastify({
@@ -24,6 +26,8 @@ await app.register(authRoutes);
 await app.register(workspaceRoutes);
 await app.register(objectRoutes);
 await app.register(aiRoutes);
+await app.register(commentRoutes);
+await app.register(versionRoutes);
 
 if (isEvalHooksEnabled()) {
   app.log.warn('ENABLE_EVAL_HOOKS=true — mounting /api/eval/* routes');
