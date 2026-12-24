@@ -13,11 +13,15 @@ interface SpatialItem {
 const PAD = 16;
 
 function toSpatialItem(obj: BoardObject): SpatialItem {
+  const x1 = obj.x;
+  const y1 = obj.y;
+  const x2 = obj.x + obj.w;
+  const y2 = obj.y + obj.h;
   return {
-    minX: obj.x - PAD,
-    minY: obj.y - PAD,
-    maxX: obj.x + obj.w + PAD,
-    maxY: obj.y + obj.h + PAD,
+    minX: Math.min(x1, x2) - PAD,
+    minY: Math.min(y1, y2) - PAD,
+    maxX: Math.max(x1, x2) + PAD,
+    maxY: Math.max(y1, y2) + PAD,
     id: obj.id,
   };
 }

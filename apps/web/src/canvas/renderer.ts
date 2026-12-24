@@ -20,6 +20,7 @@ export interface RenderOptions {
   textCache: TextWrapCache;
   selectedIds: Set<string>;
   marqueeRect: Rect | null;
+  connectorPreview?: { x1: number; y1: number; x2: number; y2: number } | null;
   remoteAwareness: Map<number, AwarenessUserState>;
   localClientId: number;
   editingId: string | null;
@@ -77,6 +78,7 @@ export function renderBoard(opts: RenderOptions): void {
     textCache,
     selectedIds,
     marqueeRect,
+    connectorPreview,
     remoteAwareness,
     localClientId,
     editingId,
@@ -308,7 +310,31 @@ export function renderBoard(opts: RenderOptions): void {
     }
 
     // Selection highlight
-    if (selectedIds.has(obj.id) && obj.type !== 'connector') {
+    if (selectedIds.has(obj.id) && obj.type === 'connector') {
+      const { x1, y1, x2, y2 } = getConnectorEndpoints(obj, objectsById);
+      ctx.save();
+      ctx.strokeStyle = '#2563eb';
+      ctx.lineWidth = 3 / Math.max(camera.zoom, 0.25);
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+
+      const r = 5 / Math.max(camera.zoom, 0.25);
+      for (const [px, py] of [
+        [x1, y1],
+        [x2, y2],
+      ]) {
+        ctx.beginPath();
+        ctx.arc(px!, py!, r, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
+        ctx.lineWidth = 2 / Math.max(camera.zoom, 0.25);
+        ctx.strokeStyle = '#2563eb';
+        ctx.stroke();
+      }
+      ctx.restore();
+    } else if (selectedIds.has(obj.id) && obj.type !== 'connector') {
       ctx.save();
       ctx.strokeStyle = '#2563eb';
       ctx.lineWidth = 2 / Math.max(camera.zoom, 0.25);
@@ -335,6 +361,37 @@ export function renderBoard(opts: RenderOptions): void {
     ctx.lineWidth = 1 / Math.max(camera.zoom, 0.25);
     ctx.fillRect(marqueeRect.x, marqueeRect.y, marqueeRect.w, marqueeRect.h);
     ctx.strokeRect(marqueeRect.x, marqueeRect.y, marqueeRect.w, marqueeRect.h);
+  }
+
+  // Live preview arrow while drawing a connector
+  if (connectorPreview) {
+    const { x1, y1, x2, y2 } = connectorPreview;
+    ctx.save();
+    ctx.setLineDash([6 / Math.max(camera.zoom, 0.25), 4 / Math.max(camera.zoom, 0.25)]);
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.strokeStyle = '#2563eb';
+    ctx.lineWidth = 2 / Math.max(camera.zoom, 0.25);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const angle = Math.atan2(y2 - y1, x2 - x1);
+    const headLen = 10 / Math.max(camera.zoom, 0.25);
+    ctx.beginPath();
+    ctx.moveTo(x2, y2);
+    ctx.lineTo(
+      x2 - headLen * Math.cos(angle - Math.PI / 6),
+      y2 - headLen * Math.sin(angle - Math.PI / 6),
+    );
+    ctx.lineTo(
+      x2 - headLen * Math.cos(angle + Math.PI / 6),
+      y2 - headLen * Math.sin(angle + Math.PI / 6),
+    );
+    ctx.closePath();
+    ctx.fillStyle = '#2563eb';
+    ctx.fill();
+    ctx.restore();
   }
 
   ctx.restore();

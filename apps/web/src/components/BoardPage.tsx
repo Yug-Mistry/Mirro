@@ -13,6 +13,7 @@ import { SpatialIndex } from '../canvas/spatialIndex';
 import { buildRetroTemplate, buildUserJourneyTemplate } from '../canvas/templates';
 import { TextWrapCache } from '../canvas/textCache';
 import {
+  getConnectorEndpoints,
   getHandlePositions,
   screenToWorld,
   worldToScreen,
@@ -27,6 +28,22 @@ import {
   type ConnectionStatus,
 } from '../collab/yjsClient';
 import { SideDrawers, type DrawerTab } from './SideDrawers';
+
+function distToSegment(
+  px: number,
+  py: number,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+): number {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq === 0) return Math.hypot(px - x1, py - y1);
+  const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+}
 
 const STICKY_COLORS = ['#FEF08A', '#BBF7D0', '#DBEAFE', '#FECACA', '#E9D5FF', '#FED7AA', '#FFFFFF'];
 
@@ -62,7 +79,7 @@ type InteractionState =
       startRect: Rect;
     }
   | { kind: 'marquee'; startWorldX: number; startWorldY: number }
-  | { kind: 'connect'; fromId: string };
+  | { kind: 'connect'; fromId: string | null; startX: number; startY: number };
 
 interface BoardPageProps {
   boardId: string;
@@ -81,6 +98,7 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
   const cameraRef = useRef<Camera>({ x: 0, y: 0, zoom: 1 });
   const selectedIdsRef = useRef(new Set<string>());
   const marqueeRef = useRef<Rect | null>(null);
+  const connectorPreviewRef = useRef<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
   const interactionRef = useRef<InteractionState>({ kind: 'idle' });
   const spaceDownRef = useRef(false);
   const rafRef = useRef<number | null>(null);
@@ -128,6 +146,7 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
         textCache: textCacheRef.current,
         selectedIds: selectedIdsRef.current,
         marqueeRect: marqueeRef.current,
+        connectorPreview: connectorPreviewRef.current,
         remoteAwareness: awarenessRef.current,
         localClientId: collabRef.current?.doc.clientID ?? -1,
         editingId: editingIdRef.current,
@@ -254,12 +273,23 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
   }, [editingObj, editingText, scheduleRender]);
 
   const hitTestObject = useCallback((wx: number, wy: number): BoardObject | null => {
-    const candidates = spatialIndexRef.current.queryRect({ x: wx - 2, y: wy - 2, w: 4, h: 4 });
+    const tol = 8 / Math.max(cameraRef.current.zoom, 0.25);
+    const candidates = spatialIndexRef.current.queryRect({
+      x: wx - tol,
+      y: wy - tol,
+      w: tol * 2,
+      h: tol * 2,
+    });
     const hits: BoardObject[] = [];
     for (const id of candidates) {
       const obj = objectsByIdRef.current.get(id);
-      if (!obj || obj.type === 'connector') continue;
-      if (wx >= obj.x && wx <= obj.x + obj.w && wy >= obj.y && wy <= obj.y + obj.h) {
+      if (!obj) continue;
+      if (obj.type === 'connector') {
+        const { x1, y1, x2, y2 } = getConnectorEndpoints(obj, objectsByIdRef.current);
+        if (distToSegment(wx, wy, x1, y1, x2, y2) <= tol) {
+          hits.push(obj);
+        }
+      } else if (wx >= obj.x && wx <= obj.x + obj.w && wy >= obj.y && wy <= obj.y + obj.h) {
         hits.push(obj);
       }
     }
@@ -442,24 +472,17 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
 
     if (tool === 'connector') {
       const hit = hitTestObject(world.x, world.y);
-      if (interactionRef.current.kind === 'connect') {
-        if (hit && hit.id !== interactionRef.current.fromId) {
-          collabRef.current?.createObject({
-            type: 'connector',
-            x: world.x,
-            y: world.y,
-            w: 120,
-            h: 2,
-            text: '',
-            fromId: interactionRef.current.fromId,
-            toId: hit.id,
-          });
-        }
-        interactionRef.current = { kind: 'idle' };
-        setTool('select');
-      } else if (hit) {
-        interactionRef.current = { kind: 'connect', fromId: hit.id };
-      }
+      const startX = hit ? hit.x + hit.w / 2 : world.x;
+      const startY = hit ? hit.y + hit.h / 2 : world.y;
+      interactionRef.current = {
+        kind: 'connect',
+        fromId: hit ? hit.id : null,
+        startX,
+        startY,
+      };
+      connectorPreviewRef.current = { x1: startX, y1: startY, x2: world.x, y2: world.y };
+      e.currentTarget.setPointerCapture(e.pointerId);
+      scheduleRender();
       return;
     }
 
@@ -601,6 +624,17 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
       return;
     }
 
+    if (state.kind === 'connect') {
+      connectorPreviewRef.current = {
+        x1: state.startX,
+        y1: state.startY,
+        x2: world.x,
+        y2: world.y,
+      };
+      scheduleRender();
+      return;
+    }
+
     if (state.kind === 'marquee') {
       marqueeRef.current = {
         x: Math.min(state.startWorldX, world.x),
@@ -612,10 +646,42 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
     }
   };
 
-  const handlePointerUp = () => {
+  const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const state = interactionRef.current;
     if (state.kind === 'drag' || state.kind === 'resize') {
       collabRef.current?.stopCapturing();
+    }
+    if (state.kind === 'connect') {
+      const world = screenToWorld(e.clientX, e.clientY, cameraRef.current);
+      const targetHit = hitTestObject(world.x, world.y);
+      if (state.fromId && targetHit && targetHit.id !== state.fromId) {
+        collabRef.current?.createObject({
+          type: 'connector',
+          x: Math.round(state.startX),
+          y: Math.round(state.startY),
+          w: Math.max(10, Math.round(Math.abs(world.x - state.startX))),
+          h: Math.max(10, Math.round(Math.abs(world.y - state.startY))),
+          text: '',
+          fromId: state.fromId,
+          toId: targetHit.id,
+        });
+      } else {
+        const dx = world.x - state.startX;
+        const dy = world.y - state.startY;
+        if (Math.hypot(dx, dy) >= 12) {
+          collabRef.current?.createObject({
+            type: 'connector',
+            x: Math.round(state.startX),
+            y: Math.round(state.startY),
+            w: Math.round(dx) || 1,
+            h: Math.round(dy) || 1,
+            text: '',
+          });
+        }
+      }
+      connectorPreviewRef.current = null;
+      setTool('select');
+      scheduleRender();
     }
     if (state.kind === 'marquee' && marqueeRef.current) {
       const hits = spatialIndexRef.current.queryRect(marqueeRef.current);
@@ -634,6 +700,53 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
     setEditingObj(hit);
     setEditingText(hit.text);
     scheduleRender();
+  };
+
+  const findOpenTemplateAnchor = (): { x: number; y: number } => {
+    let maxX = -Infinity;
+    let minY = Infinity;
+    objectsByIdRef.current.forEach((o) => {
+      maxX = Math.max(maxX, o.x + Math.max(0, o.w));
+      minY = Math.min(minY, o.y);
+    });
+    if (!Number.isFinite(maxX)) return { x: 120, y: 120 };
+    return { x: Math.round(maxX + 120), y: Number.isFinite(minY) ? Math.round(minY) : 120 };
+  };
+
+  const handleReorderLayer = (direction: 'up' | 'down') => {
+    if (selectedIdsRef.current.size === 0) return;
+
+    // Step one level at a time by swapping zIndex with the adjacent object in the same layer
+    for (const id of selectedIdsRef.current) {
+      const obj = objectsByIdRef.current.get(id);
+      if (!obj) continue;
+      const targetLayer = LAYER_RANK[obj.type];
+      const sameLayer = Array.from(objectsByIdRef.current.values())
+        .filter((o) => LAYER_RANK[o.type] === targetLayer)
+        .sort((a, b) => {
+          const zDiff = (a.zIndex ?? 0) - (b.zIndex ?? 0);
+          if (zDiff !== 0) return zDiff;
+          return a.id.localeCompare(b.id);
+        });
+
+      const idx = sameLayer.findIndex((o) => o.id === obj.id);
+      const neighborIdx = direction === 'up' ? idx + 1 : idx - 1;
+      const neighbor = sameLayer[neighborIdx];
+      if (!neighbor) continue;
+
+      const myZ = obj.zIndex ?? 0;
+      const neighborZ = neighbor.zIndex ?? 0;
+
+      if (myZ === neighborZ) {
+        collabRef.current?.updateObjectFields(obj.id, {
+          zIndex: direction === 'up' ? neighborZ + 1 : neighborZ - 1,
+        });
+      } else {
+        collabRef.current?.updateObjectFields(obj.id, { zIndex: neighborZ });
+        collabRef.current?.updateObjectFields(neighbor.id, { zIndex: myZ });
+      }
+    }
+    collabRef.current?.stopCapturing();
   };
 
   const handleApplyColor = (color: string) => {
@@ -858,9 +971,12 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
                   className="icon-btn"
                   style={{ justifyContent: 'flex-start' }}
                   onClick={() => {
-                    collabRef.current?.insertObjectsBatch(buildRetroTemplate(120, 120));
+                    const anchor = findOpenTemplateAnchor();
+                    collabRef.current?.insertObjectsBatch(buildRetroTemplate(anchor.x, anchor.y));
                     setOpenMenu(null);
-                    handleFitToScreen();
+                    cameraRef.current = { x: 80 - anchor.x * 0.9, y: 80 - anchor.y * 0.9, zoom: 0.9 };
+                    setZoomPct(90);
+                    scheduleRender();
                   }}
                 >
                   Retro Board
@@ -869,9 +985,12 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
                   className="icon-btn"
                   style={{ justifyContent: 'flex-start' }}
                   onClick={() => {
-                    collabRef.current?.insertObjectsBatch(buildUserJourneyTemplate(120, 120));
+                    const anchor = findOpenTemplateAnchor();
+                    collabRef.current?.insertObjectsBatch(buildUserJourneyTemplate(anchor.x, anchor.y));
                     setOpenMenu(null);
-                    handleFitToScreen();
+                    cameraRef.current = { x: 80 - anchor.x * 0.85, y: 80 - anchor.y * 0.85, zoom: 0.85 };
+                    setZoomPct(85);
+                    scheduleRender();
                   }}
                 >
                   User Journey
@@ -1054,6 +1173,22 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
               aria-label={`Color ${c}`}
             />
           ))}
+          <button
+            className="icon-btn"
+            style={{ height: 28, padding: '0 8px' }}
+            onClick={() => handleReorderLayer('up')}
+            title="Bring Forward (move up)"
+          >
+            ↑ Up
+          </button>
+          <button
+            className="icon-btn"
+            style={{ height: 28, padding: '0 8px' }}
+            onClick={() => handleReorderLayer('down')}
+            title="Send Backward (move down)"
+          >
+            ↓ Down
+          </button>
           <button
             className="icon-btn"
             style={{ color: 'var(--danger)' }}

@@ -1,5 +1,5 @@
 import { jsPDF } from 'jspdf';
-import type { BoardObject } from '@mirro/shared';
+import { LAYER_RANK, type BoardObject } from '@mirro/shared';
 import { renderBoard } from './renderer';
 import { SpatialIndex } from './spatialIndex';
 import { TextWrapCache } from './textCache';
@@ -14,10 +14,14 @@ function computeBounds(objects: BoardObject[]) {
   let maxX = -Infinity;
   let maxY = -Infinity;
   for (const o of objects) {
-    minX = Math.min(minX, o.x);
-    minY = Math.min(minY, o.y);
-    maxX = Math.max(maxX, o.x + o.w);
-    maxY = Math.max(maxY, o.y + o.h);
+    const x1 = Math.min(o.x, o.x + o.w);
+    const y1 = Math.min(o.y, o.y + o.h);
+    const x2 = Math.max(o.x, o.x + o.w);
+    const y2 = Math.max(o.y, o.y + o.h);
+    minX = Math.min(minX, x1);
+    minY = Math.min(minY, y1);
+    maxX = Math.max(maxX, x2);
+    maxY = Math.max(maxY, y2);
   }
   const pad = 48;
   return { minX: minX - pad, minY: minY - pad, maxX: maxX + pad, maxY: maxY + pad };
@@ -98,17 +102,31 @@ function escapeXml(text: string): string {
 }
 
 export function exportSvg(objects: BoardObject[], filename = 'mirro-board.svg'): void {
-  const bounds = computeBounds(objects);
+  const byId = new Map(objects.map((o) => [o.id, o]));
+  // Compute accurate bounds including bound connector endpoints
+  const sorted = [...objects].sort((a, b) => {
+    const layerDiff = LAYER_RANK[a.type] - LAYER_RANK[b.type];
+    if (layerDiff !== 0) return layerDiff;
+    const zDiff = (a.zIndex ?? 0) - (b.zIndex ?? 0);
+    if (zDiff !== 0) return zDiff;
+    return a.id.localeCompare(b.id);
+  });
+
+  const bounds = computeBounds(sorted);
   const width = Math.max(100, bounds.maxX - bounds.minX);
   const height = Math.max(100, bounds.maxY - bounds.minY);
-  const byId = new Map(objects.map((o) => [o.id, o]));
 
   const parts: string[] = [
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${bounds.minX} ${bounds.minY} ${width} ${height}" width="${width}" height="${height}">`,
+    `<defs>`,
+    `  <marker id="mirro-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">`,
+    `    <path d="M 0 0 L 10 5 L 0 10 z" fill="#475569"/>`,
+    `  </marker>`,
+    `</defs>`,
     `<rect x="${bounds.minX}" y="${bounds.minY}" width="${width}" height="${height}" fill="#f8fafc"/>`,
   ];
 
-  for (const obj of objects) {
+  for (const obj of sorted) {
     if (obj.type === 'frame') {
       parts.push(
         `<rect x="${obj.x}" y="${obj.y}" width="${obj.w}" height="${obj.h}" rx="12" fill="${escapeXml(obj.color ?? '#f1f5f9')}" stroke="#94a3b8" stroke-width="1.5"/>`,
@@ -121,7 +139,7 @@ export function exportSvg(objects: BoardObject[], filename = 'mirro-board.svg'):
       );
     } else if (obj.type === 'ellipse') {
       parts.push(
-        `<ellipse cx="${obj.x + obj.w / 2}" cy="${obj.y + obj.h / 2}" rx="${obj.w / 2}" ry="${obj.h / 2}" fill="${escapeXml(obj.color ?? '#DBEAFE')}" stroke="#2563eb" stroke-width="1.5"/>`,
+        `<ellipse cx="${obj.x + obj.w / 2}" cy="${obj.y + obj.h / 2}" rx="${Math.abs(obj.w / 2)}" ry="${Math.abs(obj.h / 2)}" fill="${escapeXml(obj.color ?? '#DBEAFE')}" stroke="#2563eb" stroke-width="1.5"/>`,
         `<text x="${obj.x + obj.w / 2}" y="${obj.y + obj.h / 2}" text-anchor="middle" dominant-baseline="middle" font-family="Inter, sans-serif" font-size="13" fill="#1e3a8a">${escapeXml(obj.text)}</text>`,
       );
     } else if (obj.type === 'text') {
@@ -131,7 +149,7 @@ export function exportSvg(objects: BoardObject[], filename = 'mirro-board.svg'):
     } else if (obj.type === 'connector') {
       const { x1, y1, x2, y2 } = getConnectorEndpoints(obj, byId);
       parts.push(
-        `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${escapeXml(obj.color ?? '#475569')}" stroke-width="2"/>`,
+        `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${escapeXml(obj.color ?? '#475569')}" stroke-width="2" marker-end="url(#mirro-arrow)"/>`,
       );
     }
   }
