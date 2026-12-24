@@ -136,6 +136,17 @@ export function renderBoard(opts: RenderOptions): void {
 
   for (const obj of visibleObjects) {
     const isEditing = editingId === obj.id;
+    const rotRad = obj.type !== 'connector' && obj.rotation ? (obj.rotation * Math.PI) / 180 : 0;
+    const rotCx = obj.x + obj.w / 2;
+    const rotCy = obj.y + obj.h / 2;
+
+    if (rotRad !== 0) {
+      ctx.save();
+      ctx.translate(rotCx, rotCy);
+      ctx.rotate(rotRad);
+      ctx.translate(-rotCx, -rotCy);
+    }
+
     switch (obj.type) {
       case 'frame': {
         drawRoundedRect(ctx, obj.x, obj.y, obj.w, obj.h, 12);
@@ -360,7 +371,28 @@ export function renderBoard(opts: RenderOptions): void {
           ctx.fillRect(h.x - handleSize / 2, h.y - handleSize / 2, handleSize, handleSize);
           ctx.strokeRect(h.x - handleSize / 2, h.y - handleSize / 2, handleSize, handleSize);
         }
+
+        // Rotation handle centered above the top edge
+        const stemLen = 24 / Math.max(camera.zoom, 0.25);
+        const rx = obj.x + obj.w / 2;
+        const ry = obj.y - stemLen;
+        ctx.beginPath();
+        ctx.moveTo(rx, obj.y);
+        ctx.lineTo(rx, ry);
+        ctx.strokeStyle = '#2563eb';
+        ctx.lineWidth = 1.5 / Math.max(camera.zoom, 0.25);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(rx, ry, 5 / Math.max(camera.zoom, 0.25), 0, Math.PI * 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
+        ctx.stroke();
       }
+      ctx.restore();
+    }
+
+    if (rotRad !== 0) {
       ctx.restore();
     }
   }

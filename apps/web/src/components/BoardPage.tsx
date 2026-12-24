@@ -15,6 +15,7 @@ import { TextWrapCache } from '../canvas/textCache';
 import {
   getConnectorEndpoints,
   getHandlePositions,
+  getRotationHandlePos,
   screenToWorld,
   worldToScreen,
   type Camera,
@@ -77,6 +78,14 @@ type InteractionState =
       startWorldX: number;
       startWorldY: number;
       startRect: Rect;
+    }
+  | { kind: 'rotate'; id: string; cx: number; cy: number }
+  | {
+      kind: 'connector_end';
+      id: string;
+      end: 'start' | 'end';
+      anchorX: number;
+      anchorY: number;
     }
   | { kind: 'marquee'; startWorldX: number; startWorldY: number }
   | { kind: 'connect'; fromId: string | null; startX: number; startY: number };
@@ -532,6 +541,52 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
       return;
     }
 
+    // Check connector endpoint resize handles first
+    if (selectedIdsRef.current.size === 1) {
+      const onlyId = Array.from(selectedIdsRef.current)[0]!;
+      const selObj = objectsByIdRef.current.get(onlyId);
+      const tol = 10 / Math.max(cameraRef.current.zoom, 0.25);
+
+      if (selObj?.type === 'connector') {
+        const { x1, y1, x2, y2 } = getConnectorEndpoints(selObj, objectsByIdRef.current);
+        if (Math.hypot(world.x - x1, world.y - y1) <= tol) {
+          interactionRef.current = {
+            kind: 'connector_end',
+            id: selObj.id,
+            end: 'start',
+            anchorX: x2,
+            anchorY: y2,
+          };
+          e.currentTarget.setPointerCapture(e.pointerId);
+          return;
+        }
+        if (Math.hypot(world.x - x2, world.y - y2) <= tol) {
+          interactionRef.current = {
+            kind: 'connector_end',
+            id: selObj.id,
+            end: 'end',
+            anchorX: x1,
+            anchorY: y1,
+          };
+          e.currentTarget.setPointerCapture(e.pointerId);
+          return;
+        }
+      } else if (selObj) {
+        // Check rotation handle above single selected shape
+        const rh = getRotationHandlePos(selObj, cameraRef.current.zoom);
+        if (Math.hypot(world.x - rh.x, world.y - rh.y) <= tol) {
+          interactionRef.current = {
+            kind: 'rotate',
+            id: selObj.id,
+            cx: rh.cx,
+            cy: rh.cy,
+          };
+          e.currentTarget.setPointerCapture(e.pointerId);
+          return;
+        }
+      }
+    }
+
     // Check resize handle first
     const handleHit = hitTestResizeHandle(world.x, world.y);
     if (handleHit) {
@@ -618,6 +673,38 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
       return;
     }
 
+    if (state.kind === 'rotate') {
+      let deg = (Math.atan2(world.y - state.cy, world.x - state.cx) * 180) / Math.PI + 90;
+      if (e.shiftKey) {
+        deg = Math.round(deg / 15) * 15;
+      } else {
+        deg = Math.round(deg);
+      }
+      collabRef.current?.updateObjectFields(state.id, { rotation: deg });
+      return;
+    }
+
+    if (state.kind === 'connector_end') {
+      if (state.end === 'start') {
+        collabRef.current?.updateObjectFields(state.id, {
+          fromId: null,
+          x: Math.round(world.x),
+          y: Math.round(world.y),
+          w: Math.round(state.anchorX - world.x) || 1,
+          h: Math.round(state.anchorY - world.y) || 1,
+        });
+      } else {
+        collabRef.current?.updateObjectFields(state.id, {
+          toId: null,
+          x: Math.round(state.anchorX),
+          y: Math.round(state.anchorY),
+          w: Math.round(world.x - state.anchorX) || 1,
+          h: Math.round(world.y - state.anchorY) || 1,
+        });
+      }
+      return;
+    }
+
     if (state.kind === 'drag') {
       const dx = world.x - state.startWorldX;
       const dy = world.y - state.startWorldY;
@@ -674,7 +761,12 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const state = interactionRef.current;
-    if (state.kind === 'drag' || state.kind === 'resize') {
+    if (
+      state.kind === 'drag' ||
+      state.kind === 'resize' ||
+      state.kind === 'rotate' ||
+      state.kind === 'connector_end'
+    ) {
       collabRef.current?.stopCapturing();
     }
     if (state.kind === 'connect') {

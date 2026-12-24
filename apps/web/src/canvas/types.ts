@@ -68,3 +68,23 @@ export function getHandlePositions(rect: Rect): Array<{ handle: ResizeHandle; x:
     { handle: 'w', x: rect.x, y: my },
   ];
 }
+
+export function getRotationHandlePos(
+  obj: BoardObject,
+  zoom: number,
+): { x: number; y: number; cx: number; cy: number } {
+  const cx = obj.x + obj.w / 2;
+  const cy = obj.y + obj.h / 2;
+  const offset = 24 / Math.max(zoom, 0.25);
+  const localX = 0;
+  const localY = -(obj.h / 2 + offset);
+  const rad = ((obj.rotation ?? 0) * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  return {
+    cx,
+    cy,
+    x: cx + localX * cos - localY * sin,
+    y: cy + localX * sin + localY * cos,
+  };
+}

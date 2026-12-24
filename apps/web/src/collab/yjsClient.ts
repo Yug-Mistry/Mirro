@@ -84,6 +84,8 @@ export function mapToBoardObject(id: string, m: Y.Map<unknown>): BoardObject | n
   if (typeof color === 'string') obj.color = color;
   const zIndex = m.get('zIndex');
   if (typeof zIndex === 'number') obj.zIndex = zIndex;
+  const rotation = m.get('rotation');
+  if (typeof rotation === 'number') obj.rotation = rotation;
   const parentFrameId = m.get('parentFrameId');
   if (typeof parentFrameId === 'string') obj.parentFrameId = parentFrameId;
   const fromId = m.get('fromId');
@@ -111,6 +113,7 @@ function buildObjectMap(input: CreateObjectInput, id: string, zIndex: number): Y
   m.set('text', input.text ?? '');
   m.set('color', input.color ?? DEFAULT_OBJECT_COLOR[input.type]);
   m.set('zIndex', input.zIndex ?? zIndex);
+  if (typeof input.rotation === 'number') m.set('rotation', input.rotation);
   if (input.parentFrameId) m.set('parentFrameId', input.parentFrameId);
   if (input.fromId) m.set('fromId', input.fromId);
   if (input.toId) m.set('toId', input.toId);
