@@ -87,7 +87,7 @@ export interface AiJobDto {
 async function request<T>(path: string, init: RequestInit = {}, token?: string | null): Promise<T> {
   const authToken = token !== undefined ? token : getStoredToken();
   const headers: Record<string, string> = {
-    'content-type': 'application/json',
+    ...(init.body !== undefined ? { 'content-type': 'application/json' } : {}),
     ...((init.headers as Record<string, string> | undefined) ?? {}),
   };
   if (authToken) {
