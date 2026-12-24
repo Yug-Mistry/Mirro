@@ -33,7 +33,7 @@ function drawRoundedRect(
   h: number,
   r: number,
 ): void {
-  const radius = Math.min(r, w / 2, h / 2);
+  const radius = Math.max(0, Math.min(r, w / 2, h / 2));
   ctx.beginPath();
   ctx.moveTo(x + radius, y);
   ctx.arcTo(x + w, y, x + w, y + h, radius);
@@ -191,15 +191,17 @@ export function renderBoard(opts: RenderOptions): void {
           ctx.font = `500 ${fontSize}px Inter, system-ui, sans-serif`;
           ctx.fillStyle = '#0f172a';
           ctx.textBaseline = 'middle';
+          ctx.textAlign = 'center';
           const lines = textCache.getWrappedLines(ctx, obj.id, obj.text, obj.w - 20, fontSize);
           const lineH = fontSize * 1.35;
           const totalH = lines.length * lineH;
           let ty = obj.y + (obj.h - totalH) / 2 + lineH / 2;
+          const cx = obj.x + obj.w / 2;
           for (const line of lines) {
-            const tw = ctx.measureText(line).width;
-            ctx.fillText(line, obj.x + (obj.w - tw) / 2, ty);
+            ctx.fillText(line, cx, ty);
             ty += lineH;
           }
+          ctx.textAlign = 'left';
         }
         break;
       }
@@ -226,15 +228,17 @@ export function renderBoard(opts: RenderOptions): void {
           ctx.font = `500 ${fontSize}px Inter, system-ui, sans-serif`;
           ctx.fillStyle = '#1e3a8a';
           ctx.textBaseline = 'middle';
+          ctx.textAlign = 'center';
           const lines = textCache.getWrappedLines(ctx, obj.id, obj.text, obj.w * 0.72, fontSize);
           const lineH = fontSize * 1.3;
           const totalH = lines.length * lineH;
           let ty = obj.y + (obj.h - totalH) / 2 + lineH / 2;
+          const cx = obj.x + obj.w / 2;
           for (const line of lines) {
-            const tw = ctx.measureText(line).width;
-            ctx.fillText(line, obj.x + (obj.w - tw) / 2, ty);
+            ctx.fillText(line, cx, ty);
             ty += lineH;
           }
+          ctx.textAlign = 'left';
         }
         break;
       }

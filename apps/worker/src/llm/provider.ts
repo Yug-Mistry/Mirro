@@ -62,8 +62,11 @@ async function callGemini(systemPrompt: string, userPrompt: string): Promise<str
  * Retries schema errors once before failing cleanly with zero CRDT writes.
  */
 export async function generateStructuredJson<T>(req: LlmJsonRequest<T>): Promise<T> {
-  if (env.LLM_PROVIDER === 'mock' || !env.LLM_API_KEY) {
+  if (env.LLM_PROVIDER === 'mock') {
     return req.schema.parse(req.mockFactory());
+  }
+  if (!env.LLM_API_KEY) {
+    throw new Error(`LLM_API_KEY is required when LLM_PROVIDER=${env.LLM_PROVIDER}`);
   }
 
   let lastError: unknown;

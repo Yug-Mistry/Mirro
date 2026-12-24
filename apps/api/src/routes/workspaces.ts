@@ -12,6 +12,7 @@ import { db } from '../db/index.js';
 import { boardMembers, boards, shareLinks, users, workspaces } from '../db/schema.js';
 import { requireAuth, signToken } from '../middleware/auth.js';
 import { requireBoardRole } from '../middleware/rbac.js';
+import { env } from '../env.js';
 
 function hashToken(raw: string): string {
   return crypto.createHash('sha256').update(raw).digest('hex');
@@ -27,6 +28,9 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
   });
 
   app.post('/api/workspaces', { preHandler: requireAuth }, async (request, reply) => {
+    if (request.user?.isGuest) {
+      return reply.code(403).send({ error: 'Forbidden: guests cannot create workspaces' });
+    }
     const parsed = createWorkspaceSchema.safeParse(request.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: 'Invalid input', details: parsed.error.flatten() });
@@ -117,6 +121,9 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
       if (!parsed.success) {
         return reply.code(400).send({ error: 'Invalid input', details: parsed.error.flatten() });
       }
+      if (request.params.userId === request.user!.sub && parsed.data.role !== 'owner') {
+        return reply.code(400).send({ error: 'Owners cannot demote themselves' });
+      }
 
       const [target] = await db
         .select({ id: users.id })
@@ -138,6 +145,21 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
           target: [boardMembers.boardId, boardMembers.userId],
           set: { role: parsed.data.role },
         });
+
+      await fetch(
+        `${env.SYNC_INTERNAL_URL}/internal/docs/${encodeURIComponent(request.params.boardId)}/role-change`,
+        {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'x-internal-secret': env.SYNC_INTERNAL_SECRET,
+          },
+          body: JSON.stringify({
+            userId: request.params.userId,
+            role: parsed.data.role,
+          }),
+        },
+      ).catch(() => {});
 
       return reply.code(200).send({
         board_id: request.params.boardId,

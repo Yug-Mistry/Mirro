@@ -190,9 +190,11 @@ export class DocManager {
     }
 
     // Drain any Redis deltas that arrived mid-load (idempotent in Yjs)
+    // and clear buffer synchronously BEFORE registering in this.boards to avoid microtask drops.
     for (const remoteUpdate of buffer) {
       Y.applyUpdate(doc, remoteUpdate, CRDT_ORIGIN.REDIS);
     }
+    this.coldLoadBuffers.delete(boardId);
 
     const awareness = new Awareness(doc);
     const board: ManagedBoard = {
@@ -427,6 +429,20 @@ export class DocManager {
     boardId: string,
     input: AiCommitInput,
   ): Promise<{ created_ids: string[]; updated_ids: string[]; skipped_ids: string[] }> {
+    // Idempotency guard: if this jobId already committed, do not duplicate CRDT objects on retry.
+    const existingBatch = await pool.query<{ undo_manifest: UndoManifest }>(
+      'SELECT undo_manifest FROM ai_batches WHERE job_id = $1 AND board_id = $2 LIMIT 1',
+      [input.jobId, boardId],
+    );
+    if (existingBatch.rows[0]) {
+      const m = existingBatch.rows[0].undo_manifest;
+      return {
+        created_ids: m.created_ids,
+        updated_ids: m.mutated.map((e) => e.id),
+        skipped_ids: [],
+      };
+    }
+
     const board = await this.getOrLoadBoard(boardId);
     const createdIds: string[] = [];
     const updatedIds: string[] = [];
@@ -516,14 +532,24 @@ export class DocManager {
     const originTag = CRDT_ORIGIN.aiUndo(jobId);
 
     board.doc.transact(() => {
+      const deletedSet = new Set(manifest.created_ids);
       for (const id of manifest.created_ids) {
         board.objects.delete(id);
+      }
+      if (deletedSet.size > 0) {
+        board.objects.forEach((m) => {
+          const pf = m.get('parentFrameId');
+          if (typeof pf === 'string' && deletedSet.has(pf)) {
+            m.delete('parentFrameId');
+          }
+        });
       }
 
       for (const entry of manifest.mutated) {
         const target = board.objects.get(entry.id);
         if (!target) continue;
 
+        let revertedCount = 0;
         for (const [k, postVal] of Object.entries(entry.post_fields)) {
           const currentVal = target.has(k) ? target.get(k) : ABSENT_KEY;
           // Preserve subsequent manual edits made after the AI run
@@ -535,8 +561,11 @@ export class DocManager {
           } else {
             target.set(k, prevVal);
           }
+          revertedCount += 1;
         }
-        target.set('updatedAt', new Date().toISOString());
+        if (revertedCount > 0) {
+          target.set('updatedAt', new Date().toISOString());
+        }
       }
     }, originTag);
 
@@ -627,7 +656,10 @@ export class DocManager {
     await Promise.allSettled(board.pendingPersist);
 
     const maxRes = await pool.query<{ max_id: string }>(
-      'SELECT COALESCE(MAX(id), 0)::text AS max_id FROM board_updates WHERE board_id = $1',
+      `SELECT GREATEST(
+         COALESCE((SELECT MAX(id) FROM board_updates WHERE board_id = $1), 0),
+         COALESCE((SELECT MAX(watermark_update_id) FROM board_snapshots WHERE board_id = $1), 0)
+       )::text AS max_id`,
       [boardId],
     );
     const watermark = BigInt(maxRes.rows[0]?.max_id ?? '0');
@@ -669,10 +701,11 @@ export class DocManager {
           Y.applyUpdate(tempDoc, new Uint8Array(snapRes.rows[0].state_bytes));
         }
 
+        // Settlement window protects against BIGSERIAL MVCC out-of-order commits
         const updRes = await pool.query<{ id: string; update_bytes: Buffer }>(
           `SELECT id::text, update_bytes
            FROM board_updates
-           WHERE board_id = $1 AND id > $2
+           WHERE board_id = $1 AND id > $2 AND created_at < now() - interval '5 seconds'
            ORDER BY id ASC`,
           [boardId, watermark.toString()],
         );
@@ -684,16 +717,31 @@ export class DocManager {
         Y.applyUpdate(tempDoc, merged);
 
         const stateBytes = Buffer.from(Y.encodeStateAsUpdate(tempDoc));
-        await pool.query(
-          `INSERT INTO board_snapshots (board_id, watermark_update_id, is_version, state_bytes)
-           VALUES ($1, $2, false, $3)`,
-          [boardId, maxId.toString(), stateBytes],
-        );
-
-        await pool.query(
-          'DELETE FROM board_updates WHERE board_id = $1 AND id <= $2',
-          [boardId, maxId.toString()],
-        );
+        const client = await pool.connect();
+        try {
+          await client.query('BEGIN');
+          await client.query(
+            `INSERT INTO board_snapshots (board_id, watermark_update_id, is_version, state_bytes)
+             VALUES ($1, $2, false, $3)`,
+            [boardId, maxId.toString(), stateBytes],
+          );
+          await client.query(
+            'DELETE FROM board_updates WHERE board_id = $1 AND id <= $2',
+            [boardId, maxId.toString()],
+          );
+          // Prune superseded auto-compaction snapshots while keeping manual named versions
+          await client.query(
+            `DELETE FROM board_snapshots
+             WHERE board_id = $1 AND is_version = false AND watermark_update_id < $2`,
+            [boardId, maxId.toString()],
+          );
+          await client.query('COMMIT');
+        } catch (err) {
+          await client.query('ROLLBACK');
+          throw err;
+        } finally {
+          client.release();
+        }
 
         board.updatesSinceCompact = 0;
         return true;
@@ -704,6 +752,23 @@ export class DocManager {
       return false;
     } finally {
       board.compacting = false;
+    }
+  }
+
+  public async applyRoleChange(
+    boardId: string,
+    userId: string,
+    newRole: BoardRole | null,
+  ): Promise<void> {
+    const board = this.boards.get(boardId);
+    if (!board) return;
+    for (const conn of board.connections) {
+      if (conn.userId !== userId) continue;
+      if (newRole === null) {
+        conn.socket.close(1008, 'Access revoked');
+      } else {
+        conn.role = newRole;
+      }
     }
   }
 

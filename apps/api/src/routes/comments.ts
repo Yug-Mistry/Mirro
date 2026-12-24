@@ -66,6 +66,22 @@ export async function commentRoutes(app: FastifyInstance): Promise<void> {
         return reply.code(400).send({ error: 'Invalid comment payload', details: parsed.error.flatten() });
       }
 
+      if (parsed.data.parent_id) {
+        const [parentCheck] = await db
+          .select({ id: comments.id })
+          .from(comments)
+          .where(
+            and(
+              eq(comments.id, parsed.data.parent_id),
+              eq(comments.boardId, request.params.boardId),
+            ),
+          )
+          .limit(1);
+        if (!parentCheck) {
+          return reply.code(404).send({ error: 'Parent comment not found on this board' });
+        }
+      }
+
       const [created] = await db
         .insert(comments)
         .values({

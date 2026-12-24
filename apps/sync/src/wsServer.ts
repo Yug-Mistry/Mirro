@@ -135,17 +135,9 @@ async function handleConnection(
           }
           const origin = `ws:${conn.userId}`;
           if (syncMsgType === syncProtocol.messageYjsSyncStep2) {
-            syncProtocol.readSyncStep2(
-              decoding.createDecoder(raw.subarray(1)),
-              board.doc,
-              origin,
-            );
+            syncProtocol.readSyncStep2(subDecoder, board.doc, origin);
           } else {
-            syncProtocol.readUpdate(
-              decoding.createDecoder(raw.subarray(1)),
-              board.doc,
-              origin,
-            );
+            syncProtocol.readUpdate(subDecoder, board.doc, origin);
           }
         }
         return;
@@ -173,7 +165,7 @@ async function handleConnection(
     }
   });
 
-  ws.on('close', () => {
+  const cleanup = () => {
     board.connections.delete(conn);
     if (conn.controlledClientIds.size > 0) {
       removeAwarenessStates(
@@ -183,9 +175,8 @@ async function handleConnection(
       );
       conn.controlledClientIds.clear();
     }
-  });
+  };
 
-  ws.on('error', () => {
-    board.connections.delete(conn);
-  });
+  ws.on('close', cleanup);
+  ws.on('error', cleanup);
 }

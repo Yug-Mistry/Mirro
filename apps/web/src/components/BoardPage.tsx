@@ -250,7 +250,9 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
     hits.sort((a, b) => {
       const layerDiff = LAYER_RANK[b.type] - LAYER_RANK[a.type];
       if (layerDiff !== 0) return layerDiff;
-      return (b.zIndex ?? 0) - (a.zIndex ?? 0);
+      const zDiff = (b.zIndex ?? 0) - (a.zIndex ?? 0);
+      if (zDiff !== 0) return zDiff;
+      return b.id.localeCompare(a.id);
     });
     return hits[0]!;
   }, []);
@@ -701,6 +703,7 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
         onDoubleClick={handleDoubleClick}
         onWheel={handleWheel}
         style={{ display: 'block', cursor: tool === 'select' ? 'default' : 'crosshair' }}
@@ -990,7 +993,11 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
         activeTab={activeDrawer}
         onClose={() => setActiveDrawer(null)}
         selectedIds={Array.from(selectedIdsRef.current)}
-        existingObjectIds={new Set(objectsByIdRef.current.keys())}
+        existingObjectIds={
+          activeDrawer === 'comments'
+            ? new Set(objectsByIdRef.current.keys())
+            : new Set()
+        }
         lastAiEventTick={aiEventTick}
       />
     </div>

@@ -1,7 +1,9 @@
+import crypto from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
   CRDT_ORIGIN,
+  boardRoleSchema,
   createObjectSchema,
   patchObjectSchema,
 } from '@mirro/shared';
@@ -70,7 +72,13 @@ async function requireInternalSecret(
   reply: FastifyReply,
 ): Promise<void> {
   const secret = request.headers['x-internal-secret'];
-  if (secret !== env.SYNC_INTERNAL_SECRET) {
+  if (typeof secret !== 'string') {
+    await reply.code(403).send({ error: 'Forbidden: invalid internal secret' });
+    return;
+  }
+  const actual = Buffer.from(secret, 'utf8');
+  const expected = Buffer.from(env.SYNC_INTERNAL_SECRET, 'utf8');
+  if (actual.length !== expected.length || !crypto.timingSafeEqual(actual, expected)) {
     await reply.code(403).send({ error: 'Forbidden: invalid internal secret' });
   }
 }
@@ -225,6 +233,27 @@ export async function registerInternalRpc(
         return reply.code(400).send({ error: 'Invalid event payload' });
       }
       await docManager.emitAppEvent(request.params.boardId, parsed.data);
+      return reply.code(200).send({ ok: true });
+    },
+  );
+
+  app.post<{ Params: { boardId: string } }>(
+    '/internal/docs/:boardId/role-change',
+    { preHandler: requireInternalSecret },
+    async (request, reply) => {
+      const schema = z.object({
+        userId: z.string().min(1),
+        role: boardRoleSchema.nullable(),
+      });
+      const parsed = schema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'Invalid role-change payload' });
+      }
+      await docManager.applyRoleChange(
+        request.params.boardId,
+        parsed.data.userId,
+        parsed.data.role,
+      );
       return reply.code(200).send({ ok: true });
     },
   );
