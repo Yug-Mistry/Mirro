@@ -64,30 +64,30 @@ type InteractionState =
   | { kind: 'idle' }
   | { kind: 'pan'; startX: number; startY: number; camX: number; camY: number }
   | {
-      kind: 'drag';
-      ids: string[];
-      startWorldX: number;
-      startWorldY: number;
-      startPositions: Map<string, { x: number; y: number }>;
-      pendingDx: number;
-      pendingDy: number;
-    }
+    kind: 'drag';
+    ids: string[];
+    startWorldX: number;
+    startWorldY: number;
+    startPositions: Map<string, { x: number; y: number }>;
+    pendingDx: number;
+    pendingDy: number;
+  }
   | {
-      kind: 'resize';
-      id: string;
-      handle: ResizeHandle;
-      startWorldX: number;
-      startWorldY: number;
-      startRect: Rect;
-    }
+    kind: 'resize';
+    id: string;
+    handle: ResizeHandle;
+    startWorldX: number;
+    startWorldY: number;
+    startRect: Rect;
+  }
   | { kind: 'rotate'; id: string; cx: number; cy: number }
   | {
-      kind: 'connector_end';
-      id: string;
-      end: 'start' | 'end';
-      anchorX: number;
-      anchorY: number;
-    }
+    kind: 'connector_end';
+    id: string;
+    end: 'start' | 'end';
+    anchorX: number;
+    anchorY: number;
+  }
   | { kind: 'marquee'; startWorldX: number; startWorldY: number }
   | { kind: 'connect'; fromId: string | null; startX: number; startY: number };
 
@@ -236,7 +236,7 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
             setUnreadCount(res.notifications.filter((n) => !n.readAt).length);
           }
         })
-        .catch(() => {});
+        .catch(() => { });
     };
     refresh();
     const timer = window.setInterval(refresh, 10_000);
@@ -1031,7 +1031,7 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
         );
       } else {
         if (res.share_url) {
-          await navigator.clipboard?.writeText(res.share_url).catch(() => {});
+          await navigator.clipboard?.writeText(res.share_url).catch(() => { });
         }
         setInviteMsg(
           res.email_sent
@@ -1049,7 +1049,7 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
     try {
       const res = await api.createShareLink(boardId, role);
       const link = `${window.location.origin}/share/${res.token}`;
-      await navigator.clipboard?.writeText(link).catch(() => {});
+      await navigator.clipboard?.writeText(link).catch(() => { });
       const label = role[0]!.toUpperCase() + role.slice(1);
       setShareMsg(`${label} link copied!`);
       window.setTimeout(() => setShareMsg(null), 2500);
@@ -1073,24 +1073,24 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
   // Screen rect for inline <textarea> overlay
   const editorStyle = editingObj
     ? (() => {
-        const pos = worldToScreen(editingObj.x, editingObj.y, cameraRef.current);
-        return {
-          left: `${pos.x}px`,
-          top: `${pos.y}px`,
-          width: `${Math.max(80, editingObj.w * cameraRef.current.zoom)}px`,
-          height: `${Math.max(40, editingObj.h * cameraRef.current.zoom)}px`,
-          background:
-            editingObj.type === 'text'
-              ? theme === 'dark'
-                ? 'rgba(15,23,42,0.92)'
-                : 'rgba(255,255,255,0.92)'
-              : editingObj.color ?? '#FEF08A',
-          color: editingObj.type === 'text' ? 'var(--text)' : '#0f172a',
-          fontSize: `${Math.max(12, 14 * cameraRef.current.zoom)}px`,
-          transform: editingObj.rotation ? `rotate(${editingObj.rotation}deg)` : undefined,
-          transformOrigin: 'center center',
-        };
-      })()
+      const pos = worldToScreen(editingObj.x, editingObj.y, cameraRef.current);
+      return {
+        left: `${pos.x}px`,
+        top: `${pos.y}px`,
+        width: `${Math.max(80, editingObj.w * cameraRef.current.zoom)}px`,
+        height: `${Math.max(40, editingObj.h * cameraRef.current.zoom)}px`,
+        background:
+          editingObj.type === 'text'
+            ? theme === 'dark'
+              ? 'rgba(15,23,42,0.92)'
+              : 'rgba(255,255,255,0.92)'
+            : editingObj.color ?? '#FEF08A',
+        color: editingObj.type === 'text' ? 'var(--text)' : '#0f172a',
+        fontSize: `${Math.max(12, 14 * cameraRef.current.zoom)}px`,
+        transform: editingObj.rotation ? `rotate(${editingObj.rotation}deg)` : undefined,
+        transformOrigin: 'center center',
+      };
+    })()
     : undefined;
 
   return (

@@ -15,9 +15,11 @@
     "typecheck": "pnpm -r typecheck",
     "db:migrate": "pnpm --filter @mirro/api db:migrate",
     "seed:2k": "tsx scripts/seed-2k.ts",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:e2e": "playwright test"
   },
   "devDependencies": {
+    "@playwright/test": "^1.51.0",
     "tsx": "^4.19.3",
     "typescript": "^5.8.2",
     "vitest": "^3.0.7",
