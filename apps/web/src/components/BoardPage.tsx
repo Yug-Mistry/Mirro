@@ -122,7 +122,7 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
   const [selectedColor, setSelectedColor] = useState<string>('#FEF08A');
   const [editingObj, setEditingObj] = useState<BoardObject | null>(null);
   const [editingText, setEditingText] = useState('');
-  const [openMenu, setOpenMenu] = useState<'templates' | 'export' | null>(null);
+  const [openMenu, setOpenMenu] = useState<'templates' | 'export' | 'share' | null>(null);
   const [activeDrawer, setActiveDrawer] = useState<DrawerTab>(null);
   const [aiEventTick, setAiEventTick] = useState(0);
   const [voiceListening, setVoiceListening] = useState(false);
@@ -137,6 +137,10 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
   });
   const themeRef = useRef<'light' | 'dark'>(theme);
   const [shareMsg, setShareMsg] = useState<string | null>(null);
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteRole, setInviteRole] = useState<'editor' | 'commenter' | 'viewer'>('editor');
+  const [inviteMsg, setInviteMsg] = useState<string | null>(null);
+  const [unreadCount, setUnreadCount] = useState(0);
   const [objectCount, setObjectCount] = useState(0);
 
   const scheduleRender = useCallback(() => {
@@ -196,6 +200,27 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
     }
     scheduleRender();
   }, [theme, scheduleRender]);
+
+  // Poll unread notifications count for the top-bar Comments badge
+  useEffect(() => {
+    let active = true;
+    const refresh = () => {
+      api
+        .listNotifications()
+        .then((res) => {
+          if (active) {
+            setUnreadCount(res.notifications.filter((n) => !n.readAt).length);
+          }
+        })
+        .catch(() => {});
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 10_000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [boardId, activeDrawer, aiEventTick]);
 
   // Fetch caller's board role (for owner-only Clear button and access check)
   useEffect(() => {
@@ -935,12 +960,43 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
     }
   };
 
-  const handleShare = async () => {
+  const handleInviteByEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const email = inviteEmail.trim();
+    if (!email) return;
+    setInviteMsg(null);
     try {
-      const res = await api.createShareLink(boardId, 'editor');
+      const res = await api.inviteMemberByEmail(boardId, email, inviteRole);
+      setInviteEmail('');
+      if (res.status === 'added' && res.user) {
+        setInviteMsg(
+          res.email_sent
+            ? `Added ${res.user.name} (${res.role}) — email sent`
+            : `Added ${res.user.name} (${res.role})`,
+        );
+      } else {
+        if (res.share_url) {
+          await navigator.clipboard?.writeText(res.share_url).catch(() => {});
+        }
+        setInviteMsg(
+          res.email_sent
+            ? `Invite email sent to ${email} (${res.role})`
+            : `Link copied for ${email} (${res.role})`,
+        );
+      }
+    } catch (err) {
+      setInviteMsg(err instanceof Error ? err.message : 'Invite failed');
+    }
+  };
+
+  const handleShare = async (role: 'editor' | 'commenter' | 'viewer') => {
+    setOpenMenu(null);
+    try {
+      const res = await api.createShareLink(boardId, role);
       const link = `${window.location.origin}/share/${res.token}`;
       await navigator.clipboard?.writeText(link).catch(() => {});
-      setShareMsg('Editor link copied!');
+      const label = role[0]!.toUpperCase() + role.slice(1);
+      setShareMsg(`${label} link copied!`);
       window.setTimeout(() => setShareMsg(null), 2500);
     } catch (err) {
       setShareMsg(err instanceof Error ? err.message : 'Share failed');
@@ -1197,8 +1253,28 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
               setOpenMenu(null);
               setActiveDrawer((d) => (d === 'comments' ? null : 'comments'));
             }}
+            style={{ position: 'relative' }}
           >
-            Comments
+            <span>Comments</span>
+            {unreadCount > 0 && (
+              <span
+                style={{
+                  minWidth: 18,
+                  height: 18,
+                  padding: '0 5px',
+                  borderRadius: 999,
+                  background: '#dc2626',
+                  color: '#fff',
+                  fontSize: 11,
+                  fontWeight: 700,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                {unreadCount}
+              </span>
+            )}
           </button>
           <button
             className={`icon-btn ${activeDrawer === 'history' ? 'active' : ''}`}
@@ -1241,9 +1317,110 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
           <button className="icon-btn" onClick={handleFitToScreen}>
             {zoomPct}%
           </button>
-          <button className="primary-btn" style={{ height: 32 }} onClick={() => void handleShare()}>
-            {shareMsg ?? 'Share'}
-          </button>
+          {boardRole === 'owner' && (
+            <div style={{ position: 'relative' }}>
+              <button
+                className="primary-btn"
+                style={{ height: 32 }}
+                onClick={() => setOpenMenu((m) => (m === 'share' ? null : 'share'))}
+              >
+                {shareMsg ?? 'Share'}
+              </button>
+              {openMenu === 'share' && (
+                <div
+                  className="floating-panel"
+                  style={{
+                    position: 'absolute',
+                    top: 40,
+                    right: 0,
+                    padding: 10,
+                    minWidth: 260,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6,
+                  }}
+                >
+                  <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--muted)' }}>
+                    Invite by email
+                  </div>
+                  <form
+                    onSubmit={(e) => void handleInviteByEmail(e)}
+                    style={{ display: 'flex', flexDirection: 'column', gap: 6 }}
+                  >
+                    <input
+                      type="email"
+                      required
+                      placeholder="teammate@example.com"
+                      value={inviteEmail}
+                      onChange={(e) => setInviteEmail(e.target.value)}
+                      style={{
+                        padding: '6px 8px',
+                        borderRadius: 6,
+                        border: '1px solid var(--border)',
+                        background: 'var(--surface)',
+                        color: 'var(--text)',
+                        fontSize: 12,
+                      }}
+                    />
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <select
+                        value={inviteRole}
+                        onChange={(e) => setInviteRole(e.target.value as 'editor' | 'commenter' | 'viewer')}
+                        style={{
+                          flex: 1,
+                          padding: '5px 6px',
+                          borderRadius: 6,
+                          border: '1px solid var(--border)',
+                          background: 'var(--surface)',
+                          color: 'var(--text)',
+                          fontSize: 12,
+                        }}
+                      >
+                        <option value="editor">Editor</option>
+                        <option value="commenter">Commenter</option>
+                        <option value="viewer">Viewer</option>
+                      </select>
+                      <button className="primary-btn" type="submit" style={{ height: 30, padding: '0 12px', fontSize: 12 }}>
+                        Invite
+                      </button>
+                    </div>
+                    {inviteMsg && (
+                      <div style={{ fontSize: 11, color: 'var(--accent)' }}>{inviteMsg}</div>
+                    )}
+                  </form>
+
+                  <div style={{ height: 1, background: 'var(--border)', margin: '2px 0' }} />
+                  <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--muted)' }}>
+                    Copy share link
+                  </div>
+                  <button
+                    className="icon-btn"
+                    style={{ justifyContent: 'space-between' }}
+                    onClick={() => void handleShare('editor')}
+                  >
+                    <span>Editor</span>
+                    <span style={{ fontSize: 11, color: 'var(--muted)' }}>Edit + comment</span>
+                  </button>
+                  <button
+                    className="icon-btn"
+                    style={{ justifyContent: 'space-between' }}
+                    onClick={() => void handleShare('commenter')}
+                  >
+                    <span>Commenter</span>
+                    <span style={{ fontSize: 11, color: 'var(--muted)' }}>View + comment</span>
+                  </button>
+                  <button
+                    className="icon-btn"
+                    style={{ justifyContent: 'space-between' }}
+                    onClick={() => void handleShare('viewer')}
+                  >
+                    <span>Viewer</span>
+                    <span style={{ fontSize: 11, color: 'var(--muted)' }}>Read-only</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
 

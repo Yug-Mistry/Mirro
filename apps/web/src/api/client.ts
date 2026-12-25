@@ -150,6 +150,22 @@ export const api = {
       { method: 'POST', body: JSON.stringify({ role }) },
     );
   },
+  inviteMemberByEmail(boardId: string, email: string, role: 'editor' | 'commenter' | 'viewer') {
+    return request<{
+      status: 'added' | 'invited_by_link';
+      board_id: string;
+      user?: { id: string; name: string; email: string };
+      email?: string;
+      role: string;
+      invite_url?: string;
+      share_url?: string;
+      email_sent: boolean;
+      email_provider: 'smtp' | 'resend' | 'console';
+    }>(`/api/boards/${encodeURIComponent(boardId)}/invite`, {
+      method: 'POST',
+      body: JSON.stringify({ email, role }),
+    });
+  },
   exchangeShareLink(token: string) {
     return request<{ board_id: string; role: string; token: string }>(
       `/api/share/${encodeURIComponent(token)}`,

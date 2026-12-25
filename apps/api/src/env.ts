@@ -18,6 +18,13 @@ const envSchema = z
     SYNC_INTERNAL_SECRET: z.string().min(8).default('dev-only-sync-internal-secret'),
     CORS_ORIGIN: z.string().default('http://localhost:5173'),
     ENABLE_EVAL_HOOKS: z.string().default('false'),
+    APP_URL: z.string().default('http://localhost:5173'),
+    EMAIL_FROM: z.string().default('Mirro <noreply@mirro.local>'),
+    SMTP_HOST: z.string().default(''),
+    SMTP_PORT: z.coerce.number().int().positive().default(465),
+    SMTP_USER: z.string().default(''),
+    SMTP_PASS: z.string().default(''),
+    RESEND_API_KEY: z.string().default(''),
   })
   .superRefine((data, ctx) => {
     if (data.NODE_ENV === 'production') {

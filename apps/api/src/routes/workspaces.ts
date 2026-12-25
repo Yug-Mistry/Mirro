@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { and, eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
 import {
   canManageBoard,
   createBoardSchema,
@@ -10,7 +11,8 @@ import {
   updateMemberRoleSchema,
 } from '@mirro/shared';
 import { db } from '../db/index.js';
-import { boardMembers, boards, shareLinks, users, workspaces } from '../db/schema.js';
+import { boardMembers, boards, notifications, shareLinks, users, workspaces } from '../db/schema.js';
+import { sendInviteEmail } from '../email.js';
 import { requireAuth, signToken } from '../middleware/auth.js';
 import { requireBoardRole } from '../middleware/rbac.js';
 import { env } from '../env.js';
@@ -166,6 +168,124 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
         board_id: request.params.boardId,
         user_id: request.params.userId,
         role: parsed.data.role,
+      });
+    },
+  );
+
+  app.post<{ Params: { boardId: string } }>(
+    '/api/boards/:boardId/invite',
+    { preHandler: requireAuth },
+    async (request, reply) => {
+      const role = await requireBoardRole(request, reply, request.params.boardId, canManageBoard);
+      if (!role) return;
+
+      const schema = z.object({
+        email: z.string().email().max(255),
+        role: z.enum(['editor', 'commenter', 'viewer']),
+      });
+      const parsed = schema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'Invalid invite payload', details: parsed.error.flatten() });
+      }
+
+      const email = parsed.data.email.toLowerCase();
+      const [boardRow] = await db
+        .select({ title: boards.title })
+        .from(boards)
+        .where(eq(boards.id, request.params.boardId))
+        .limit(1);
+      const boardTitle = boardRow?.title ?? 'Mirro Board';
+      const appUrl = env.APP_URL.replace(/\/+$/, '');
+
+      const [target] = await db
+        .select({ id: users.id, name: users.name, email: users.email })
+        .from(users)
+        .where(eq(users.email, email))
+        .limit(1);
+
+      // Registered user -> add directly to board_members + send notification + optional email
+      if (target) {
+        await db
+          .insert(boardMembers)
+          .values({
+            boardId: request.params.boardId,
+            userId: target.id,
+            role: parsed.data.role,
+          })
+          .onConflictDoUpdate({
+            target: [boardMembers.boardId, boardMembers.userId],
+            set: { role: parsed.data.role },
+          });
+
+        await db.insert(notifications).values({
+          userId: target.id,
+          boardId: request.params.boardId,
+          type: 'board_invite',
+        });
+
+        await fetch(
+          `${env.SYNC_INTERNAL_URL}/internal/docs/${encodeURIComponent(request.params.boardId)}/role-change`,
+          {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              'x-internal-secret': env.SYNC_INTERNAL_SECRET,
+            },
+            body: JSON.stringify({ userId: target.id, role: parsed.data.role }),
+          },
+        ).catch(() => {});
+
+        const inviteUrl = `${appUrl}/boards/${encodeURIComponent(request.params.boardId)}`;
+        const mail = await sendInviteEmail({
+          to: target.email,
+          inviterName: request.user!.name,
+          boardTitle,
+          role: parsed.data.role,
+          inviteUrl,
+        });
+
+        return reply.code(200).send({
+          status: 'added',
+          board_id: request.params.boardId,
+          user: target,
+          role: parsed.data.role,
+          invite_url: inviteUrl,
+          email_sent: mail.sent,
+          email_provider: mail.provider,
+        });
+      }
+
+      // Unregistered user -> auto-create 7-day scoped share link + send email (or fallback URL)
+      const rawToken = crypto.randomBytes(24).toString('base64url');
+      const tokenHash = hashToken(rawToken);
+      const expiresAt = new Date(Date.now() + 7 * 24 * 3600 * 1000);
+
+      await db.insert(shareLinks).values({
+        boardId: request.params.boardId,
+        tokenHash,
+        role: parsed.data.role,
+        expiresAt,
+        createdBy: request.user!.sub,
+      });
+
+      const shareUrl = `${appUrl}/share/${rawToken}`;
+      const mail = await sendInviteEmail({
+        to: email,
+        inviterName: request.user!.name,
+        boardTitle,
+        role: parsed.data.role,
+        inviteUrl: shareUrl,
+      });
+
+      return reply.code(200).send({
+        status: 'invited_by_link',
+        board_id: request.params.boardId,
+        email,
+        role: parsed.data.role,
+        share_url: shareUrl,
+        expires_at: expiresAt,
+        email_sent: mail.sent,
+        email_provider: mail.provider,
       });
     },
   );
