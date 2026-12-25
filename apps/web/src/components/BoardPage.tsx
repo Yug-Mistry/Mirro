@@ -8,16 +8,15 @@ import {
 } from '@mirro/shared';
 import { api, type ApiUser } from '../api/client';
 import { exportPdf, exportPng, exportSvg } from '../canvas/export';
+import { hitTestObjectAt, hitTestResizeHandleAt } from '../canvas/hitTest';
 import { renderBoard } from '../canvas/renderer';
 import { SpatialIndex } from '../canvas/spatialIndex';
 import { buildRetroTemplate, buildUserJourneyTemplate } from '../canvas/templates';
 import { TextWrapCache } from '../canvas/textCache';
 import {
   getConnectorEndpoints,
-  getHandlePositions,
   getRotationHandlePos,
   screenToWorld,
-  toLocalPoint,
   worldToScreen,
   type Camera,
   type Rect,
@@ -29,36 +28,9 @@ import {
   type AwarenessUserState,
   type ConnectionStatus,
 } from '../collab/yjsClient';
+import { BoardToolbar } from './BoardToolbar';
+import { BoardTopBar, type TopBarMenu } from './BoardTopBar';
 import { SideDrawers, type DrawerTab } from './SideDrawers';
-
-function distToSegment(
-  px: number,
-  py: number,
-  x1: number,
-  y1: number,
-  x2: number,
-  y2: number,
-): number {
-  const dx = x2 - x1;
-  const dy = y2 - y1;
-  const lenSq = dx * dx + dy * dy;
-  if (lenSq === 0) return Math.hypot(px - x1, py - y1);
-  const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
-  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
-}
-
-const STICKY_COLORS = ['#FEF08A', '#BBF7D0', '#DBEAFE', '#FECACA', '#E9D5FF', '#FED7AA', '#FFFFFF'];
-
-const TOOL_BUTTONS: Array<{ tool: Tool; label: string; key: string }> = [
-  { tool: 'select', label: 'Select', key: 'V' },
-  { tool: 'hand', label: 'Hand', key: 'H' },
-  { tool: 'sticky', label: 'Sticky', key: 'S' },
-  { tool: 'rect', label: 'Rect', key: 'R' },
-  { tool: 'ellipse', label: 'Ellipse', key: 'O' },
-  { tool: 'text', label: 'Text', key: 'T' },
-  { tool: 'connector', label: 'Arrow', key: 'C' },
-  { tool: 'frame', label: 'Frame', key: 'F' },
-];
 
 type InteractionState =
   | { kind: 'idle' }
@@ -109,6 +81,7 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
   const selectedIdsRef = useRef(new Set<string>());
   const marqueeRef = useRef<Rect | null>(null);
   const connectorPreviewRef = useRef<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
+  const placementPreviewRef = useRef<{ type: BoardObject['type']; x: number; y: number; w: number; h: number } | null>(null);
   const interactionRef = useRef<InteractionState>({ kind: 'idle' });
   const spaceDownRef = useRef(false);
   const rafRef = useRef<number | null>(null);
@@ -146,7 +119,7 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
   const [selectedColor, setSelectedColor] = useState<string>('#FEF08A');
   const [editingObj, setEditingObj] = useState<BoardObject | null>(null);
   const [editingText, setEditingText] = useState('');
-  const [openMenu, setOpenMenu] = useState<'templates' | 'export' | 'share' | null>(null);
+  const [openMenu, setOpenMenu] = useState<TopBarMenu>(null);
   const [activeDrawer, setActiveDrawer] = useState<DrawerTab>(null);
   const [aiEventTick, setAiEventTick] = useState(0);
   const [voiceListening, setVoiceListening] = useState(false);
@@ -160,6 +133,19 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
     }
   });
   const themeRef = useRef<'light' | 'dark'>(theme);
+  const [snapEnabled, setSnapEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('mirro_snap') !== 'false';
+    } catch {
+      return true;
+    }
+  });
+  const snapEnabledRef = useRef<boolean>(snapEnabled);
+  const [showShortcuts, setShowShortcuts] = useState(false);
+
+  const snapVal = useCallback((v: number) => {
+    return snapEnabledRef.current ? Math.round(v / 20) * 20 : Math.round(v);
+  }, []);
   const [shareMsg, setShareMsg] = useState<string | null>(null);
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteRole, setInviteRole] = useState<'editor' | 'commenter' | 'viewer'>('editor');
@@ -193,6 +179,7 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
         selectedIds: selectedIdsRef.current,
         marqueeRect: marqueeRef.current,
         connectorPreview: connectorPreviewRef.current,
+        placementPreview: placementPreviewRef.current,
         remoteAwareness: awarenessRef.current,
         localClientId: collabRef.current?.doc.clientID ?? -1,
         editingId: editingIdRef.current,
@@ -212,6 +199,24 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
     collabRef.current?.setSelection(Array.from(selectedIdsRef.current));
     scheduleRender();
   }, [scheduleRender]);
+
+  // Sync snap toggle to localStorage
+  useEffect(() => {
+    snapEnabledRef.current = snapEnabled;
+    try {
+      localStorage.setItem('mirro_snap', String(snapEnabled));
+    } catch {
+      // ignore storage errors
+    }
+  }, [snapEnabled]);
+
+  // Clear ghost placement preview when switching away from creation tools
+  useEffect(() => {
+    if (tool === 'select' || tool === 'hand' || tool === 'connector') {
+      placementPreviewRef.current = null;
+      scheduleRender();
+    }
+  }, [tool, scheduleRender]);
 
   // Sync theme to document root + localStorage and redraw canvas
   useEffect(() => {
@@ -356,60 +361,29 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
     scheduleRender();
   }, [editingObj, editingText, scheduleRender]);
 
-  const hitTestObject = useCallback((wx: number, wy: number): BoardObject | null => {
-    const tol = 8 / Math.max(cameraRef.current.zoom, 0.25);
-    const candidates = spatialIndexRef.current.queryRect({
-      x: wx - tol,
-      y: wy - tol,
-      w: tol * 2,
-      h: tol * 2,
-    });
-    const hits: BoardObject[] = [];
-    for (const id of candidates) {
-      const obj = objectsByIdRef.current.get(id);
-      if (!obj) continue;
-      if (obj.type === 'connector') {
-        const { x1, y1, x2, y2 } = getConnectorEndpoints(obj, objectsByIdRef.current);
-        if (distToSegment(wx, wy, x1, y1, x2, y2) <= tol) {
-          hits.push(obj);
-        }
-      } else {
-        const local = toLocalPoint(wx, wy, obj);
-        if (
-          local.x >= obj.x &&
-          local.x <= obj.x + obj.w &&
-          local.y >= obj.y &&
-          local.y <= obj.y + obj.h
-        ) {
-          hits.push(obj);
-        }
-      }
-    }
-    if (hits.length === 0) return null;
-    hits.sort((a, b) => {
-      const layerDiff = LAYER_RANK[b.type] - LAYER_RANK[a.type];
-      if (layerDiff !== 0) return layerDiff;
-      const zDiff = (b.zIndex ?? 0) - (a.zIndex ?? 0);
-      if (zDiff !== 0) return zDiff;
-      return b.id.localeCompare(a.id);
-    });
-    return hits[0]!;
-  }, []);
+  const hitTestObject = useCallback(
+    (wx: number, wy: number): BoardObject | null =>
+      hitTestObjectAt(
+        wx,
+        wy,
+        cameraRef.current.zoom,
+        spatialIndexRef.current,
+        objectsByIdRef.current,
+      ),
+    [],
+  );
 
-  const hitTestResizeHandle = useCallback((wx: number, wy: number): { id: string; handle: ResizeHandle } | null => {
-    if (selectedIdsRef.current.size !== 1) return null;
-    const onlyId = Array.from(selectedIdsRef.current)[0]!;
-    const obj = objectsByIdRef.current.get(onlyId);
-    if (!obj || obj.type === 'connector') return null;
-    const local = toLocalPoint(wx, wy, obj);
-    const tol = 8 / Math.max(cameraRef.current.zoom, 0.25);
-    for (const h of getHandlePositions(obj)) {
-      if (Math.abs(local.x - h.x) <= tol && Math.abs(local.y - h.y) <= tol) {
-        return { id: obj.id, handle: h.handle };
-      }
-    }
-    return null;
-  }, []);
+  const hitTestResizeHandle = useCallback(
+    (wx: number, wy: number): { id: string; handle: ResizeHandle } | null =>
+      hitTestResizeHandleAt(
+        wx,
+        wy,
+        cameraRef.current.zoom,
+        selectedIdsRef.current,
+        objectsByIdRef.current,
+      ),
+    [],
+  );
 
   const handleFitToScreen = useCallback(() => {
     const objs = Array.from(objectsByIdRef.current.values());
@@ -487,6 +461,12 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
 
       if (e.key === 'Escape') {
         setOpenMenu(null);
+        setShowShortcuts(false);
+        return;
+      }
+
+      if (e.key === '?') {
+        setShowShortcuts((v) => !v);
         return;
       }
 
@@ -584,8 +564,8 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
       const size = DEFAULT_OBJECT_SIZE[objType];
       const id = collabRef.current?.createObject({
         type: objType,
-        x: Math.round(world.x - size.w / 2),
-        y: Math.round(world.y - size.h / 2),
+        x: snapVal(world.x - size.w / 2),
+        y: snapVal(world.y - size.h / 2),
         w: size.w,
         h: size.h,
         text: objType === 'sticky' ? '' : objType === 'frame' ? 'Frame' : objType === 'text' ? 'Text' : '',
@@ -595,6 +575,7 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
         selectedIdsRef.current = new Set([id]);
         syncSelectionState();
       }
+      placementPreviewRef.current = null;
       setTool('select');
       return;
     }
@@ -770,8 +751,8 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
     }
 
     if (state.kind === 'drag') {
-      const dx = world.x - state.startWorldX;
-      const dy = world.y - state.startWorldY;
+      const dx = snapVal(world.x - state.startWorldX);
+      const dy = snapVal(world.y - state.startWorldY);
       scheduleCoalescedWrite(() => {
         collabRef.current?.moveObjects(state.ids, state.startPositions, dx, dy);
       });
@@ -796,13 +777,32 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
       }
       scheduleCoalescedWrite(() => {
         collabRef.current?.updateObjectFields(state.id, {
-          x: Math.round(r.x),
-          y: Math.round(r.y),
-          w: Math.round(r.w),
-          h: Math.round(r.h),
+          x: snapVal(r.x),
+          y: snapVal(r.y),
+          w: snapVal(r.w),
+          h: snapVal(r.h),
         });
       });
       return;
+    }
+
+    // Show live ghost preview when hovering with a shape creation tool
+    if (
+      state.kind === 'idle' &&
+      tool !== 'select' &&
+      tool !== 'hand' &&
+      tool !== 'connector'
+    ) {
+      const objType = tool as BoardObjectType;
+      const size = DEFAULT_OBJECT_SIZE[objType];
+      placementPreviewRef.current = {
+        type: objType,
+        x: snapVal(world.x - size.w / 2),
+        y: snapVal(world.y - size.h / 2),
+        w: size.w,
+        h: size.h,
+      };
+      scheduleRender();
     }
 
     if (state.kind === 'connect') {
@@ -1059,17 +1059,6 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
     }
   };
 
-  const statusColor =
-    status === 'connected' ? '#16a34a' : status === 'offline' ? '#dc2626' : '#d97706';
-  const statusLabel =
-    status === 'connected'
-      ? 'Connected'
-      : status === 'offline'
-        ? 'Offline — queued'
-        : status === 'reconnecting'
-          ? 'Reconnecting…'
-          : 'Connecting…';
-
   // Screen rect for inline <textarea> overlay
   const editorStyle = editingObj
     ? (() => {
@@ -1129,447 +1118,81 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
         />
       )}
 
-      {/* Top Bar */}
-      <div
-        className="floating-panel"
-        style={{
-          position: 'fixed',
-          top: 12,
-          left: 12,
-          right: 12,
-          height: 48,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          padding: '0 12px',
-          zIndex: 20,
+      <BoardTopBar
+        onBack={onBack}
+        objectCount={objectCount}
+        status={status}
+        canUndo={canUndo}
+        canRedo={canRedo}
+        onUndo={() => collabRef.current?.undo()}
+        onRedo={() => collabRef.current?.redo()}
+        openMenu={openMenu}
+        setOpenMenu={setOpenMenu}
+        onInsertRetro={() => {
+          const anchor = findOpenTemplateAnchor();
+          collabRef.current?.insertObjectsBatch(buildRetroTemplate(anchor.x, anchor.y));
+          setOpenMenu(null);
+          cameraRef.current = { x: 80 - anchor.x * 0.9, y: 80 - anchor.y * 0.9, zoom: 0.9 };
+          setZoomPct(90);
+          scheduleRender();
         }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <button className="icon-btn" onClick={onBack}>
-            ← Boards
-          </button>
-          <span style={{ fontWeight: 700, fontSize: 15 }}>Mirro</span>
-          <span style={{ fontSize: 12, color: 'var(--muted)' }}>{objectCount} objects</span>
-          <span
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 6,
-              fontSize: 12,
-              fontWeight: 500,
-              padding: '3px 10px',
-              borderRadius: 999,
-              background: 'var(--hover-bg)',
-              color: 'var(--text)',
-              border: '1px solid var(--border)',
-            }}
-          >
-            <span
-              style={{
-                width: 8,
-                height: 8,
-                borderRadius: '50%',
-                background: statusColor,
-              }}
-            />
-            {statusLabel}
-          </span>
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <button className="icon-btn" disabled={!canUndo} onClick={() => collabRef.current?.undo()}>
-            Undo
-          </button>
-          <button className="icon-btn" disabled={!canRedo} onClick={() => collabRef.current?.redo()}>
-            Redo
-          </button>
-
-          <div style={{ position: 'relative' }}>
-            <button
-              className={`icon-btn ${openMenu === 'templates' ? 'active' : ''}`}
-              onClick={() => setOpenMenu((m) => (m === 'templates' ? null : 'templates'))}
-            >
-              Templates
-            </button>
-            {openMenu === 'templates' && (
-              <div
-                className="floating-panel"
-                style={{
-                  position: 'absolute',
-                  top: 40,
-                  right: 0,
-                  padding: 6,
-                  minWidth: 160,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 2,
-                }}
-              >
-                <button
-                  className="icon-btn"
-                  style={{ justifyContent: 'flex-start' }}
-                  onClick={() => {
-                    const anchor = findOpenTemplateAnchor();
-                    collabRef.current?.insertObjectsBatch(buildRetroTemplate(anchor.x, anchor.y));
-                    setOpenMenu(null);
-                    cameraRef.current = { x: 80 - anchor.x * 0.9, y: 80 - anchor.y * 0.9, zoom: 0.9 };
-                    setZoomPct(90);
-                    scheduleRender();
-                  }}
-                >
-                  Retro Board
-                </button>
-                <button
-                  className="icon-btn"
-                  style={{ justifyContent: 'flex-start' }}
-                  onClick={() => {
-                    const anchor = findOpenTemplateAnchor();
-                    collabRef.current?.insertObjectsBatch(buildUserJourneyTemplate(anchor.x, anchor.y));
-                    setOpenMenu(null);
-                    cameraRef.current = { x: 80 - anchor.x * 0.85, y: 80 - anchor.y * 0.85, zoom: 0.85 };
-                    setZoomPct(85);
-                    scheduleRender();
-                  }}
-                >
-                  User Journey
-                </button>
-              </div>
-            )}
-          </div>
-
-          <div style={{ position: 'relative' }}>
-            <button
-              className={`icon-btn ${openMenu === 'export' ? 'active' : ''}`}
-              onClick={() => setOpenMenu((m) => (m === 'export' ? null : 'export'))}
-            >
-              Export
-            </button>
-            {openMenu === 'export' && (
-              <div
-                className="floating-panel"
-                style={{
-                  position: 'absolute',
-                  top: 40,
-                  right: 0,
-                  padding: 6,
-                  minWidth: 130,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 2,
-                }}
-              >
-                <button
-                  className="icon-btn"
-                  style={{ justifyContent: 'flex-start' }}
-                  onClick={() => {
-                    exportPng(Array.from(objectsByIdRef.current.values()));
-                    setOpenMenu(null);
-                  }}
-                >
-                  PNG Image
-                </button>
-                <button
-                  className="icon-btn"
-                  style={{ justifyContent: 'flex-start' }}
-                  onClick={() => {
-                    exportSvg(Array.from(objectsByIdRef.current.values()));
-                    setOpenMenu(null);
-                  }}
-                >
-                  SVG Vector
-                </button>
-                <button
-                  className="icon-btn"
-                  style={{ justifyContent: 'flex-start' }}
-                  onClick={() => {
-                    exportPdf(Array.from(objectsByIdRef.current.values()));
-                    setOpenMenu(null);
-                  }}
-                >
-                  PDF Document
-                </button>
-              </div>
-            )}
-          </div>
-
-          <button
-            className={`icon-btn ${voiceListening ? 'active' : ''}`}
-            onClick={() => {
-              setOpenMenu(null);
-              handleVoiceToSticky();
-            }}
-            title="Voice to Sticky Note"
-          >
-            {voiceListening ? 'Listening…' : 'Voice'}
-          </button>
-
-          <button
-            className={`icon-btn ${activeDrawer === 'comments' ? 'active' : ''}`}
-            onClick={() => {
-              setOpenMenu(null);
-              setActiveDrawer((d) => (d === 'comments' ? null : 'comments'));
-            }}
-            style={{ position: 'relative' }}
-          >
-            <span>Comments</span>
-            {unreadCount > 0 && (
-              <span
-                style={{
-                  minWidth: 18,
-                  height: 18,
-                  padding: '0 5px',
-                  borderRadius: 999,
-                  background: '#dc2626',
-                  color: '#fff',
-                  fontSize: 11,
-                  fontWeight: 700,
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                {unreadCount}
-              </span>
-            )}
-          </button>
-          <button
-            className={`icon-btn ${activeDrawer === 'history' ? 'active' : ''}`}
-            onClick={() => {
-              setOpenMenu(null);
-              setActiveDrawer((d) => (d === 'history' ? null : 'history'));
-            }}
-          >
-            History
-          </button>
-          <button
-            className={`icon-btn ${activeDrawer === 'ai' ? 'active' : ''}`}
-            onClick={() => {
-              setOpenMenu(null);
-              setActiveDrawer((d) => (d === 'ai' ? null : 'ai'));
-            }}
-          >
-            AI
-          </button>
-
-          {boardRole === 'owner' && (
-            <button
-              className="icon-btn"
-              style={{ color: 'var(--danger)' }}
-              onClick={() => void handleClearBoard()}
-              title="Clear all objects (Owner only)"
-            >
-              Clear
-            </button>
-          )}
-
-          <button
-            className="icon-btn"
-            onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-            title="Toggle dark/light mode"
-          >
-            {theme === 'dark' ? 'Light' : 'Dark'}
-          </button>
-
-          <button className="icon-btn" onClick={handleFitToScreen}>
-            {zoomPct}%
-          </button>
-          {boardRole === 'owner' && (
-            <div style={{ position: 'relative' }}>
-              <button
-                className="primary-btn"
-                style={{ height: 32 }}
-                onClick={() => setOpenMenu((m) => (m === 'share' ? null : 'share'))}
-              >
-                {shareMsg ?? 'Share'}
-              </button>
-              {openMenu === 'share' && (
-                <div
-                  className="floating-panel"
-                  style={{
-                    position: 'absolute',
-                    top: 40,
-                    right: 0,
-                    padding: 10,
-                    minWidth: 260,
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 6,
-                  }}
-                >
-                  <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--muted)' }}>
-                    Invite by email
-                  </div>
-                  <form
-                    onSubmit={(e) => void handleInviteByEmail(e)}
-                    style={{ display: 'flex', flexDirection: 'column', gap: 6 }}
-                  >
-                    <input
-                      type="email"
-                      required
-                      placeholder="teammate@example.com"
-                      value={inviteEmail}
-                      onChange={(e) => setInviteEmail(e.target.value)}
-                      style={{
-                        padding: '6px 8px',
-                        borderRadius: 6,
-                        border: '1px solid var(--border)',
-                        background: 'var(--surface)',
-                        color: 'var(--text)',
-                        fontSize: 12,
-                      }}
-                    />
-                    <div style={{ display: 'flex', gap: 6 }}>
-                      <select
-                        value={inviteRole}
-                        onChange={(e) => setInviteRole(e.target.value as 'editor' | 'commenter' | 'viewer')}
-                        style={{
-                          flex: 1,
-                          padding: '5px 6px',
-                          borderRadius: 6,
-                          border: '1px solid var(--border)',
-                          background: 'var(--surface)',
-                          color: 'var(--text)',
-                          fontSize: 12,
-                        }}
-                      >
-                        <option value="editor">Editor</option>
-                        <option value="commenter">Commenter</option>
-                        <option value="viewer">Viewer</option>
-                      </select>
-                      <button className="primary-btn" type="submit" style={{ height: 30, padding: '0 12px', fontSize: 12 }}>
-                        Invite
-                      </button>
-                    </div>
-                    {inviteMsg && (
-                      <div style={{ fontSize: 11, color: 'var(--accent)' }}>{inviteMsg}</div>
-                    )}
-                  </form>
-
-                  <div style={{ height: 1, background: 'var(--border)', margin: '2px 0' }} />
-                  <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--muted)' }}>
-                    Copy share link
-                  </div>
-                  <button
-                    className="icon-btn"
-                    style={{ justifyContent: 'space-between' }}
-                    onClick={() => void handleShare('editor')}
-                  >
-                    <span>Editor</span>
-                    <span style={{ fontSize: 11, color: 'var(--muted)' }}>Edit + comment</span>
-                  </button>
-                  <button
-                    className="icon-btn"
-                    style={{ justifyContent: 'space-between' }}
-                    onClick={() => void handleShare('commenter')}
-                  >
-                    <span>Commenter</span>
-                    <span style={{ fontSize: 11, color: 'var(--muted)' }}>View + comment</span>
-                  </button>
-                  <button
-                    className="icon-btn"
-                    style={{ justifyContent: 'space-between' }}
-                    onClick={() => void handleShare('viewer')}
-                  >
-                    <span>Viewer</span>
-                    <span style={{ fontSize: 11, color: 'var(--muted)' }}>Read-only</span>
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Left Toolbar */}
-      <div
-        className="floating-panel"
-        style={{
-          position: 'fixed',
-          left: 12,
-          top: '50%',
-          transform: 'translateY(-50%)',
-          padding: 6,
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 4,
-          zIndex: 20,
+        onInsertJourney={() => {
+          const anchor = findOpenTemplateAnchor();
+          collabRef.current?.insertObjectsBatch(buildUserJourneyTemplate(anchor.x, anchor.y));
+          setOpenMenu(null);
+          cameraRef.current = { x: 80 - anchor.x * 0.85, y: 80 - anchor.y * 0.85, zoom: 0.85 };
+          setZoomPct(85);
+          scheduleRender();
         }}
-      >
-        {TOOL_BUTTONS.map((btn) => (
-          <button
-            key={btn.tool}
-            className={`icon-btn ${tool === btn.tool ? 'active' : ''}`}
-            onClick={() => setTool(btn.tool)}
-            title={`${btn.label} (${btn.key})`}
-            style={{ justifyContent: 'space-between', minWidth: 88 }}
-          >
-            <span>{btn.label}</span>
-            <span style={{ fontSize: 11, color: 'var(--muted)' }}>{btn.key}</span>
-          </button>
-        ))}
-      </div>
+        onExportPng={() => {
+          exportPng(Array.from(objectsByIdRef.current.values()));
+          setOpenMenu(null);
+        }}
+        onExportSvg={() => {
+          exportSvg(Array.from(objectsByIdRef.current.values()));
+          setOpenMenu(null);
+        }}
+        onExportPdf={() => {
+          exportPdf(Array.from(objectsByIdRef.current.values()));
+          setOpenMenu(null);
+        }}
+        voiceListening={voiceListening}
+        onVoice={handleVoiceToSticky}
+        activeDrawer={activeDrawer}
+        setActiveDrawer={setActiveDrawer}
+        unreadCount={unreadCount}
+        boardRole={boardRole}
+        onClearBoard={() => void handleClearBoard()}
+        theme={theme}
+        onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+        snapEnabled={snapEnabled}
+        onToggleSnap={() => setSnapEnabled((s) => !s)}
+        onShowShortcuts={() => setShowShortcuts(true)}
+        zoomPct={zoomPct}
+        onFitToScreen={handleFitToScreen}
+        shareMsg={shareMsg}
+        inviteEmail={inviteEmail}
+        setInviteEmail={setInviteEmail}
+        inviteRole={inviteRole}
+        setInviteRole={setInviteRole}
+        inviteMsg={inviteMsg}
+        onInviteSubmit={(e) => void handleInviteByEmail(e)}
+        onShareRole={(role) => void handleShare(role)}
+      />
 
-      {/* Selection Bar */}
-      {selectedCount > 0 && (
-        <div
-          className="floating-panel"
-          style={{
-            position: 'fixed',
-            bottom: 18,
-            left: '50%',
-            transform: 'translateX(-50%)',
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-            padding: '6px 12px',
-            zIndex: 20,
-          }}
-        >
-          <span style={{ fontSize: 12, fontWeight: 600 }}>{selectedCount} selected</span>
-          {STICKY_COLORS.map((c) => (
-            <button
-              key={c}
-              onClick={() => handleApplyColor(c)}
-              style={{
-                width: 20,
-                height: 20,
-                borderRadius: '50%',
-                border: selectedColor === c ? '2px solid #2563eb' : '1px solid #cbd5e1',
-                background: c,
-              }}
-              aria-label={`Color ${c}`}
-            />
-          ))}
-          <button
-            className="icon-btn"
-            style={{ height: 28, padding: '0 8px' }}
-            onClick={() => handleReorderLayer('up')}
-            title="Bring Forward (move up)"
-          >
-            ↑ Up
-          </button>
-          <button
-            className="icon-btn"
-            style={{ height: 28, padding: '0 8px' }}
-            onClick={() => handleReorderLayer('down')}
-            title="Send Backward (move down)"
-          >
-            ↓ Down
-          </button>
-          <button
-            className="icon-btn"
-            style={{ color: 'var(--danger)' }}
-            onClick={() => {
-              collabRef.current?.deleteObjects(Array.from(selectedIdsRef.current));
-              selectedIdsRef.current.clear();
-              syncSelectionState();
-            }}
-          >
-            Delete
-          </button>
-        </div>
-      )}
+      <BoardToolbar
+        tool={tool}
+        onSelectTool={setTool}
+        selectedCount={selectedCount}
+        selectedColor={selectedColor}
+        onApplyColor={handleApplyColor}
+        onReorderLayer={handleReorderLayer}
+        onDeleteSelected={() => {
+          collabRef.current?.deleteObjects(Array.from(selectedIdsRef.current));
+          selectedIdsRef.current.clear();
+          syncSelectionState();
+        }}
+      />
 
       <SideDrawers
         boardId={boardId}
@@ -1583,6 +1206,72 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
         }
         lastAiEventTick={aiEventTick}
       />
+
+      {showShortcuts && (
+        <div
+          onClick={() => setShowShortcuts(false)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15, 23, 42, 0.5)',
+            display: 'grid',
+            placeItems: 'center',
+            zIndex: 70,
+          }}
+        >
+          <div
+            className="floating-panel"
+            onClick={(e) => e.stopPropagation()}
+            style={{ width: 380, padding: 20, maxHeight: '80vh', overflowY: 'auto' }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+              <span style={{ fontWeight: 700, fontSize: 15 }}>Keyboard Shortcuts</span>
+              <button className="icon-btn" style={{ height: 26, padding: '0 6px' }} onClick={() => setShowShortcuts(false)}>
+                ✕
+              </button>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13 }}>
+              {[
+                ['Select tool', 'V'],
+                ['Hand (pan) tool', 'H'],
+                ['Sticky note', 'S'],
+                ['Rectangle', 'R'],
+                ['Ellipse', 'O'],
+                ['Text', 'T'],
+                ['Arrow / Connector', 'C'],
+                ['Frame', 'F'],
+                ['Undo (your edits)', 'Ctrl/Cmd + Z'],
+                ['Redo', 'Ctrl/Cmd + Shift + Z'],
+                ['Delete selected', 'Delete / Backspace'],
+                ['Edit object text', 'Double-click'],
+                ['Pan canvas', 'Space + Drag'],
+                ['Horizontal scroll', 'Shift + Wheel'],
+                ['Zoom toward cursor', 'Ctrl/Cmd + Wheel'],
+                ['Snap rotation 15°', 'Shift + Rotate'],
+                ['Close menu / modal', 'Escape'],
+                ['Toggle shortcuts', '?'],
+              ].map(([label, shortcut]) => (
+                <div key={label} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ color: 'var(--text)' }}>{label}</span>
+                  <kbd
+                    style={{
+                      padding: '2px 7px',
+                      borderRadius: 6,
+                      fontSize: 11,
+                      fontWeight: 600,
+                      background: 'var(--hover-bg)',
+                      border: '1px solid var(--border)',
+                      color: 'var(--text)',
+                    }}
+                  >
+                    {shortcut}
+                  </kbd>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       {accessDenied && (
         <div

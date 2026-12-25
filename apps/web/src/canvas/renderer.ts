@@ -21,6 +21,7 @@ export interface RenderOptions {
   selectedIds: Set<string>;
   marqueeRect: Rect | null;
   connectorPreview?: { x1: number; y1: number; x2: number; y2: number } | null;
+  placementPreview?: { type: BoardObject['type']; x: number; y: number; w: number; h: number } | null;
   remoteAwareness: Map<number, AwarenessUserState>;
   localClientId: number;
   editingId: string | null;
@@ -81,6 +82,7 @@ export function renderBoard(opts: RenderOptions): void {
     selectedIds,
     marqueeRect,
     connectorPreview,
+    placementPreview,
     remoteAwareness,
     localClientId,
     editingId,
@@ -407,6 +409,29 @@ export function renderBoard(opts: RenderOptions): void {
     ctx.lineWidth = 1 / Math.max(camera.zoom, 0.25);
     ctx.fillRect(marqueeRect.x, marqueeRect.y, marqueeRect.w, marqueeRect.h);
     ctx.strokeRect(marqueeRect.x, marqueeRect.y, marqueeRect.w, marqueeRect.h);
+  }
+
+  // Live ghost placement preview for sticky/rect/ellipse/text/frame tools
+  if (placementPreview) {
+    const { type, x, y, w, h } = placementPreview;
+    ctx.save();
+    ctx.setLineDash([6 / Math.max(camera.zoom, 0.25), 4 / Math.max(camera.zoom, 0.25)]);
+    ctx.strokeStyle = '#2563eb';
+    ctx.fillStyle = 'rgba(37, 99, 235, 0.12)';
+    ctx.lineWidth = 2 / Math.max(camera.zoom, 0.25);
+
+    if (type === 'ellipse') {
+      ctx.beginPath();
+      ctx.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    } else {
+      drawRoundedRect(ctx, x, y, w, h, type === 'frame' ? 12 : 8);
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    ctx.restore();
   }
 
   // Live preview arrow while drawing a connector
