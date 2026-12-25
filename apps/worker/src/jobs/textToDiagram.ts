@@ -21,9 +21,20 @@ export async function runTextToDiagram(ctx: ClusterJobContext): Promise<unknown>
 
   await ctx.report(45, 'Generating architecture diagram');
   const diagram = await generateStructuredJson({
-    systemPrompt:
-      'Convert the user request into a clean system diagram. Return ONLY JSON: { "nodes": [{ "key": string, "type": "rect"|"ellipse"|"text", "label": string }], "edges": [{ "fromKey": string, "toKey": string, "label"?: string }] }.',
-    userPrompt: prompt,
+    systemPrompt: [
+      'You are a system architecture diagram generator for a collaborative whiteboard.',
+      'Return ONLY a single raw JSON object (no markdown fences, no commentary) matching this EXACT schema:',
+      '{',
+      '  "nodes": [{ "key": "unique_snake_case_id", "type": "rect" | "ellipse" | "text", "label": "Short Label" }],',
+      '  "edges": [{ "fromKey": "existing_node_key", "toKey": "existing_node_key", "label": "optional short verb" }]',
+      '}',
+      'Rules:',
+      '- Use ONLY "rect", "ellipse", or "text" for node.type (use "ellipse" for actors/clients/caches, "rect" for services/databases).',
+      '- Use 3 to 12 nodes with concise labels (1 to 4 words).',
+      '- Every edge.fromKey and edge.toKey MUST exactly match a key in nodes. No self-loops.',
+      '- Do NOT include extra fields, explanations, or prose outside the JSON.',
+    ].join('\n'),
+    userPrompt: `Create a diagram for: ${prompt}`,
     schema: diagramOutputSchema,
     mockFactory: () => ({
       nodes: [

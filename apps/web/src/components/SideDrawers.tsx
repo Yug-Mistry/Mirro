@@ -191,22 +191,28 @@ export function SideDrawers({
             </button>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <input
+              <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--muted)' }}>
+                Diagram prompt
+              </label>
+              <textarea
+                rows={3}
                 value={aiPrompt}
                 onChange={(e) => setAiPrompt(e.target.value)}
-                placeholder="Describe diagram..."
+                placeholder="e.g. Architecture of a URL shortener with cache and DB"
                 style={{
-                  padding: '7px 10px',
+                  padding: '8px 10px',
                   borderRadius: 8,
                   border: '1px solid var(--border)',
                   background: 'var(--surface)',
                   color: 'var(--text)',
                   fontSize: 12,
+                  resize: 'vertical',
                 }}
               />
               <button
                 className="primary-btn"
-                onClick={() => void runAi('text_to_diagram', { prompt: aiPrompt })}
+                disabled={!aiPrompt.trim()}
+                onClick={() => void runAi('text_to_diagram', { prompt: aiPrompt.trim() })}
               >
                 Text to Diagram
               </button>

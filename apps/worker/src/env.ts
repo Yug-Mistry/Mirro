@@ -14,8 +14,9 @@ const envSchema = z
     REDIS_URL: z.string().min(1).default('redis://localhost:6379'),
     SYNC_INTERNAL_URL: z.string().url().default('http://localhost:4001'),
     SYNC_INTERNAL_SECRET: z.string().min(8).default('dev-only-sync-internal-secret'),
-    LLM_PROVIDER: z.enum(['mock', 'openai', 'gemini']).default('mock'),
+    LLM_PROVIDER: z.enum(['mock', 'openai', 'gemini', 'groq']).default('mock'),
     LLM_API_KEY: z.string().default(''),
+    LLM_MODEL: z.string().default('llama-3.3-70b-versatile'),
   })
   .superRefine((data, ctx) => {
     if (data.NODE_ENV === 'production' && data.SYNC_INTERNAL_SECRET.startsWith('dev-only-')) {
