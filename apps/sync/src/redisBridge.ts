@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import Redis from 'ioredis';
-import type { AppEventPayload } from '@mirro/shared';
+import type { AppEventPayload, BoardRole } from '@mirro/shared';
 import { env } from './env.js';
 
 export interface RedisDocMessage {
@@ -21,13 +21,22 @@ export interface RedisAppEventMessage {
   event: AppEventPayload;
 }
 
+export interface RedisRoleChangeMessage {
+  originNodeId: string;
+  boardId: string;
+  userId: string;
+  role: BoardRole | null;
+}
+
 export type DocMessageHandler = (boardId: string, update: Uint8Array) => void;
 export type AwarenessMessageHandler = (boardId: string, update: Uint8Array) => void;
 export type AppEventHandler = (boardId: string, event: AppEventPayload) => void;
+export type RoleChangeHandler = (boardId: string, userId: string, role: BoardRole | null) => void;
 
 export const docChannel = (boardId: string) => `board:${boardId}:doc`;
 export const awarenessChannel = (boardId: string) => `board:${boardId}:awareness`;
 export const eventsChannel = (boardId: string) => `board:${boardId}:events`;
+export const roleChannel = (boardId: string) => `board:${boardId}:roles`;
 
 export class RedisBridge {
   public readonly originNodeId = crypto.randomUUID();
@@ -37,6 +46,7 @@ export class RedisBridge {
   private onDoc?: DocMessageHandler;
   private onAwareness?: AwarenessMessageHandler;
   private onEvent?: AppEventHandler;
+  private onRoleChange?: RoleChangeHandler;
 
   constructor() {
     this.pub = new Redis(env.REDIS_URL, { maxRetriesPerRequest: 3 });
@@ -58,6 +68,10 @@ export class RedisBridge {
           const msg = JSON.parse(raw) as RedisAppEventMessage;
           if (msg.originNodeId === this.originNodeId) return;
           this.onEvent?.(msg.boardId, msg.event);
+        } else if (channel.endsWith(':roles')) {
+          const msg = JSON.parse(raw) as RedisRoleChangeMessage;
+          if (msg.originNodeId === this.originNodeId) return;
+          this.onRoleChange?.(msg.boardId, msg.userId, msg.role);
         }
       } catch (err) {
         console.error('RedisBridge failed to parse pub/sub message:', err);
@@ -69,10 +83,12 @@ export class RedisBridge {
     onDoc: DocMessageHandler;
     onAwareness: AwarenessMessageHandler;
     onEvent: AppEventHandler;
+    onRoleChange: RoleChangeHandler;
   }): void {
     this.onDoc = handlers.onDoc;
     this.onAwareness = handlers.onAwareness;
     this.onEvent = handlers.onEvent;
+    this.onRoleChange = handlers.onRoleChange;
   }
 
   public async subscribeBoard(boardId: string): Promise<void> {
@@ -81,6 +97,7 @@ export class RedisBridge {
       docChannel(boardId),
       awarenessChannel(boardId),
       eventsChannel(boardId),
+      roleChannel(boardId),
     );
     this.subscribedBoards.add(boardId);
   }
@@ -91,6 +108,7 @@ export class RedisBridge {
       docChannel(boardId),
       awarenessChannel(boardId),
       eventsChannel(boardId),
+      roleChannel(boardId),
     );
     this.subscribedBoards.delete(boardId);
   }
@@ -120,6 +138,20 @@ export class RedisBridge {
       event,
     };
     await this.pub.publish(eventsChannel(boardId), JSON.stringify(payload));
+  }
+
+  public async publishRoleChange(
+    boardId: string,
+    userId: string,
+    role: BoardRole | null,
+  ): Promise<void> {
+    const payload: RedisRoleChangeMessage = {
+      originNodeId: this.originNodeId,
+      boardId,
+      userId,
+      role,
+    };
+    await this.pub.publish(roleChannel(boardId), JSON.stringify(payload));
   }
 
   /** Simple Redis distributed lock using SET NX PX */

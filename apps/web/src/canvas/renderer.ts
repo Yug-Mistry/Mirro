@@ -150,15 +150,18 @@ export function renderBoard(opts: RenderOptions): void {
     switch (obj.type) {
       case 'frame': {
         drawRoundedRect(ctx, obj.x, obj.y, obj.w, obj.h, 12);
-        ctx.fillStyle = obj.color ?? 'rgba(241, 245, 249, 0.72)';
+        const isDefaultFrame = !obj.color || obj.color.toUpperCase() === '#F1F5F9';
+        ctx.fillStyle = isDark && isDefaultFrame
+          ? 'rgba(30, 41, 59, 0.65)'
+          : (obj.color ?? 'rgba(241, 245, 249, 0.72)');
         ctx.fill();
         ctx.lineWidth = 1.5 / Math.max(camera.zoom, 0.25);
-        ctx.strokeStyle = '#94a3b8';
+        ctx.strokeStyle = isDark ? '#475569' : '#94a3b8';
         ctx.stroke();
 
         if (!lowDetail && !isEditing && obj.text) {
           ctx.font = '600 14px Inter, system-ui, sans-serif';
-          ctx.fillStyle = '#334155';
+          ctx.fillStyle = isDark && isDefaultFrame ? '#cbd5e1' : '#334155';
           ctx.textBaseline = 'top';
           ctx.fillText(obj.text, obj.x + 12, obj.y + 10, obj.w - 24);
         }
@@ -320,9 +323,9 @@ export function renderBoard(opts: RenderOptions): void {
             const my = (y1 + y2) / 2;
             ctx.font = '500 12px Inter, system-ui, sans-serif';
             const tw = ctx.measureText(obj.text).width;
-            ctx.fillStyle = '#ffffff';
+            ctx.fillStyle = isDark ? '#1e293b' : '#ffffff';
             ctx.fillRect(mx - tw / 2 - 4, my - 9, tw + 8, 18);
-            ctx.fillStyle = '#334155';
+            ctx.fillStyle = isDark ? '#e2e8f0' : '#334155';
             ctx.textBaseline = 'middle';
             ctx.fillText(obj.text, mx - tw / 2, my);
           }

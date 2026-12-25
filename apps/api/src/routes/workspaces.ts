@@ -205,6 +205,21 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
 
       // Registered user -> add directly to board_members + send notification + optional email
       if (target) {
+        const [existingMember] = await db
+          .select({ role: boardMembers.role })
+          .from(boardMembers)
+          .where(
+            and(
+              eq(boardMembers.boardId, request.params.boardId),
+              eq(boardMembers.userId, target.id),
+            ),
+          )
+          .limit(1);
+
+        if (existingMember?.role === 'owner') {
+          return reply.code(400).send({ error: 'Cannot change an owner role via invite' });
+        }
+
         await db
           .insert(boardMembers)
           .values({

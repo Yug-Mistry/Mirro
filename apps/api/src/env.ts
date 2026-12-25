@@ -18,7 +18,7 @@ const envSchema = z
     SYNC_INTERNAL_SECRET: z.string().min(8).default('dev-only-sync-internal-secret'),
     CORS_ORIGIN: z.string().default('http://localhost:5173'),
     ENABLE_EVAL_HOOKS: z.string().default('false'),
-    APP_URL: z.string().default('http://localhost:5173'),
+    APP_URL: z.string().url().default('http://localhost:5173'),
     EMAIL_FROM: z.string().default('Mirro <noreply@mirro.local>'),
     SMTP_HOST: z.string().default(''),
     SMTP_PORT: z.coerce.number().int().positive().default(465),

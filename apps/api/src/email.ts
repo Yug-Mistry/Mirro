@@ -15,29 +15,57 @@ export interface InviteEmailResult {
   error?: string;
 }
 
-function buildHtml(input: InviteEmailInput): string {
+function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function sanitizeHeader(raw: string): string {
+  return raw.replace(/[\r\n]+/g, ' ').trim();
+}
+
+function sanitizeHttpUrl(raw: string): string {
+  const parsed = new URL(raw);
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('Invite URL must use http or https protocol');
+  }
+  return parsed.toString();
+}
+
+function buildHtml(input: InviteEmailInput, safeUrl: string): string {
+  const boardTitle = escapeHtml(input.boardTitle);
+  const inviterName = escapeHtml(input.inviterName);
+  const role = escapeHtml(input.role);
+  const url = escapeHtml(safeUrl);
   return `
     <div style="font-family: Inter, system-ui, sans-serif; max-width: 520px; margin: 0 auto; padding: 24px;">
-      <h2 style="margin: 0 0 8px;">You're invited to ${input.boardTitle}</h2>
+      <h2 style="margin: 0 0 8px;">You're invited to ${boardTitle}</h2>
       <p style="color: #475569; margin: 0 0 20px;">
-        <strong>${input.inviterName}</strong> invited you to collaborate on Mirro as <strong>${input.role}</strong>.
+        <strong>${inviterName}</strong> invited you to collaborate on Mirro as <strong>${role}</strong>.
       </p>
-      <a href="${input.inviteUrl}"
+      <a href="${url}"
          style="display: inline-block; background: #2563eb; color: #ffffff; text-decoration: none; padding: 10px 18px; border-radius: 8px; font-weight: 600;">
         Open Board
       </a>
       <p style="color: #64748b; font-size: 12px; margin-top: 20px;">
         Or copy this link: <br/>
-        <a href="${input.inviteUrl}">${input.inviteUrl}</a>
+        <a href="${url}">${url}</a>
       </p>
     </div>
   `;
 }
 
 export async function sendInviteEmail(input: InviteEmailInput): Promise<InviteEmailResult> {
-  const subject = `${input.inviterName} invited you to "${input.boardTitle}" on Mirro (${input.role})`;
-  const html = buildHtml(input);
-  const text = `${input.inviterName} invited you to "${input.boardTitle}" on Mirro as ${input.role}.\n\nOpen: ${input.inviteUrl}`;
+  const safeUrl = sanitizeHttpUrl(input.inviteUrl);
+  const safeInviter = sanitizeHeader(input.inviterName);
+  const safeBoardTitle = sanitizeHeader(input.boardTitle);
+  const subject = `${safeInviter} invited you to "${safeBoardTitle}" on Mirro (${input.role})`;
+  const html = buildHtml(input, safeUrl);
+  const text = `${safeInviter} invited you to "${safeBoardTitle}" on Mirro as ${input.role}.\n\nOpen: ${safeUrl}`;
 
   // 1. SMTP (Gmail App Password, Brevo SMTP, Mailpit, etc.)
   if (env.SMTP_HOST && env.SMTP_USER && env.SMTP_PASS) {
@@ -49,7 +77,7 @@ export async function sendInviteEmail(input: InviteEmailInput): Promise<InviteEm
         auth: { user: env.SMTP_USER, pass: env.SMTP_PASS },
       });
       await transporter.sendMail({
-        from: env.EMAIL_FROM || env.SMTP_USER,
+        from: sanitizeHeader(env.EMAIL_FROM || env.SMTP_USER),
         to: input.to,
         subject,
         text,
@@ -75,7 +103,7 @@ export async function sendInviteEmail(input: InviteEmailInput): Promise<InviteEm
           authorization: `Bearer ${env.RESEND_API_KEY}`,
         },
         body: JSON.stringify({
-          from: env.EMAIL_FROM || 'Mirro <onboarding@resend.dev>',
+          from: sanitizeHeader(env.EMAIL_FROM || 'Mirro <onboarding@resend.dev>'),
           to: [input.to],
           subject,
           html,
@@ -101,7 +129,7 @@ export async function sendInviteEmail(input: InviteEmailInput): Promise<InviteEm
 
   // 3. Console fallback (prototype/local dev with zero email credentials)
   console.log(
-    `[Mirro Invite Email - console fallback]\nTo: ${input.to}\nSubject: ${subject}\nURL: ${input.inviteUrl}`,
+    `[Mirro Invite Email - console fallback]\nTo: ${sanitizeHeader(input.to)}\nSubject: ${subject}\nURL: ${safeUrl}`,
   );
   return { sent: false, provider: 'console' };
 }

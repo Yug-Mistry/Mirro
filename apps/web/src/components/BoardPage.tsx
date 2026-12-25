@@ -17,6 +17,7 @@ import {
   getHandlePositions,
   getRotationHandlePos,
   screenToWorld,
+  toLocalPoint,
   worldToScreen,
   type Camera,
   type Rect,
@@ -282,7 +283,6 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
           for (const obj of upserted) {
             objectsByIdRef.current.set(obj.id, obj);
             spatialIndexRef.current.upsert(obj);
-            textCacheRef.current.invalidate(obj.id);
           }
           for (const id of deletedIds) {
             objectsByIdRef.current.delete(id);
@@ -290,7 +290,8 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
             textCacheRef.current.invalidate(id);
             selectedIdsRef.current.delete(id);
           }
-          setObjectCount(objectsByIdRef.current.size);
+          const nextSize = objectsByIdRef.current.size;
+          setObjectCount((prev) => (prev === nextSize ? prev : nextSize));
           scheduleRender();
         },
         onAwarenessChange: (states) => {
@@ -349,8 +350,16 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
         if (distToSegment(wx, wy, x1, y1, x2, y2) <= tol) {
           hits.push(obj);
         }
-      } else if (wx >= obj.x && wx <= obj.x + obj.w && wy >= obj.y && wy <= obj.y + obj.h) {
-        hits.push(obj);
+      } else {
+        const local = toLocalPoint(wx, wy, obj);
+        if (
+          local.x >= obj.x &&
+          local.x <= obj.x + obj.w &&
+          local.y >= obj.y &&
+          local.y <= obj.y + obj.h
+        ) {
+          hits.push(obj);
+        }
       }
     }
     if (hits.length === 0) return null;
@@ -369,9 +378,10 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
     const onlyId = Array.from(selectedIdsRef.current)[0]!;
     const obj = objectsByIdRef.current.get(onlyId);
     if (!obj || obj.type === 'connector') return null;
+    const local = toLocalPoint(wx, wy, obj);
     const tol = 8 / Math.max(cameraRef.current.zoom, 0.25);
     for (const h of getHandlePositions(obj)) {
-      if (Math.abs(wx - h.x) <= tol && Math.abs(wy - h.y) <= tol) {
+      if (Math.abs(local.x - h.x) <= tol && Math.abs(local.y - h.y) <= tol) {
         return { id: obj.id, handle: h.handle };
       }
     }
@@ -786,11 +796,22 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const state = interactionRef.current;
-    if (
+    if (state.kind === 'connector_end') {
+      const world = screenToWorld(e.clientX, e.clientY, cameraRef.current);
+      const targetHit = hitTestObject(world.x, world.y);
+      if (targetHit && targetHit.type !== 'connector' && targetHit.id !== state.id) {
+        collabRef.current?.updateObjectFields(
+          state.id,
+          state.end === 'start'
+            ? { fromId: targetHit.id }
+            : { toId: targetHit.id },
+        );
+      }
+      collabRef.current?.stopCapturing();
+    } else if (
       state.kind === 'drag' ||
       state.kind === 'resize' ||
-      state.kind === 'rotate' ||
-      state.kind === 'connector_end'
+      state.kind === 'rotate'
     ) {
       collabRef.current?.stopCapturing();
     }
@@ -1032,6 +1053,8 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
               : editingObj.color ?? '#FEF08A',
           color: editingObj.type === 'text' ? 'var(--text)' : '#0f172a',
           fontSize: `${Math.max(12, 14 * cameraRef.current.zoom)}px`,
+          transform: editingObj.rotation ? `rotate(${editingObj.rotation}deg)` : undefined,
+          transformOrigin: 'center center',
         };
       })()
     : undefined;

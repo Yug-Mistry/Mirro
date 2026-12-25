@@ -88,3 +88,24 @@ export function getRotationHandlePos(
     y: cy + localX * sin + localY * cos,
   };
 }
+
+/** Transforms a world-space point into an object's unrotated local space. */
+export function toLocalPoint(
+  wx: number,
+  wy: number,
+  obj: BoardObject,
+): { x: number; y: number } {
+  const rot = obj.rotation ?? 0;
+  if (!rot || obj.type === 'connector') return { x: wx, y: wy };
+  const cx = obj.x + obj.w / 2;
+  const cy = obj.y + obj.h / 2;
+  const rad = (-rot * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const dx = wx - cx;
+  const dy = wy - cy;
+  return {
+    x: cx + dx * cos - dy * sin,
+    y: cy + dx * sin + dy * cos,
+  };
+}

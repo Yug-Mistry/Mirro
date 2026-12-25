@@ -135,6 +135,7 @@ export class DocManager {
       onDoc: (boardId, update) => this.handleRemoteDocUpdate(boardId, update),
       onAwareness: (boardId, update) => this.handleRemoteAwarenessUpdate(boardId, update),
       onEvent: (boardId, event) => this.broadcastAppEventLocal(boardId, event),
+      onRoleChange: (boardId, userId, role) => this.applyRoleChangeLocal(boardId, userId, role),
     });
   }
 
@@ -773,11 +774,11 @@ export class DocManager {
     }
   }
 
-  public async applyRoleChange(
+  private applyRoleChangeLocal(
     boardId: string,
     userId: string,
     newRole: BoardRole | null,
-  ): Promise<void> {
+  ): void {
     const board = this.boards.get(boardId);
     if (!board) return;
     for (const conn of board.connections) {
@@ -788,6 +789,15 @@ export class DocManager {
         conn.role = newRole;
       }
     }
+  }
+
+  public async applyRoleChange(
+    boardId: string,
+    userId: string,
+    newRole: BoardRole | null,
+  ): Promise<void> {
+    this.applyRoleChangeLocal(boardId, userId, newRole);
+    await this.redis.publishRoleChange(boardId, userId, newRole);
   }
 
   public async flushAll(): Promise<void> {

@@ -7,13 +7,46 @@ import { getConnectorEndpoints } from './types';
 
 const MAX_EXPORT_DIM = 4096;
 
-function computeBounds(objects: BoardObject[]) {
+function computeBounds(objects: BoardObject[], byId: Map<string, BoardObject>) {
   if (objects.length === 0) return { minX: 0, minY: 0, maxX: 800, maxY: 600 };
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
   let maxY = -Infinity;
   for (const o of objects) {
+    if (o.type === 'connector') {
+      const { x1, y1, x2, y2 } = getConnectorEndpoints(o, byId);
+      minX = Math.min(minX, x1, x2);
+      minY = Math.min(minY, y1, y2);
+      maxX = Math.max(maxX, x1, x2);
+      maxY = Math.max(maxY, y1, y2);
+      continue;
+    }
+
+    if (o.rotation) {
+      const cx = o.x + o.w / 2;
+      const cy = o.y + o.h / 2;
+      const rad = (o.rotation * Math.PI) / 180;
+      const cos = Math.cos(rad);
+      const sin = Math.sin(rad);
+      for (const [px, py] of [
+        [o.x, o.y],
+        [o.x + o.w, o.y],
+        [o.x + o.w, o.y + o.h],
+        [o.x, o.y + o.h],
+      ]) {
+        const dx = px! - cx;
+        const dy = py! - cy;
+        const rx = cx + dx * cos - dy * sin;
+        const ry = cy + dx * sin + dy * cos;
+        minX = Math.min(minX, rx);
+        minY = Math.min(minY, ry);
+        maxX = Math.max(maxX, rx);
+        maxY = Math.max(maxY, ry);
+      }
+      continue;
+    }
+
     const x1 = Math.min(o.x, o.x + o.w);
     const y1 = Math.min(o.y, o.y + o.h);
     const x2 = Math.max(o.x, o.x + o.w);
@@ -38,7 +71,8 @@ function downloadBlob(blob: Blob, filename: string): void {
 
 /** Clamped offscreen PNG export (max 4096x4096 to avoid OOM on 2,000-object boards). */
 function renderToOffscreenCanvas(objects: BoardObject[]): HTMLCanvasElement {
-  const bounds = computeBounds(objects);
+  const byId = new Map(objects.map((o) => [o.id, o]));
+  const bounds = computeBounds(objects, byId);
   const worldW = Math.max(100, bounds.maxX - bounds.minX);
   const worldH = Math.max(100, bounds.maxY - bounds.minY);
   const scale = Math.min(2, MAX_EXPORT_DIM / worldW, MAX_EXPORT_DIM / worldH);
@@ -51,7 +85,6 @@ function renderToOffscreenCanvas(objects: BoardObject[]): HTMLCanvasElement {
   canvas.height = height;
   const ctx = canvas.getContext('2d')!;
 
-  const byId = new Map(objects.map((o) => [o.id, o]));
   const index = new SpatialIndex();
   index.loadAll(objects);
 
@@ -112,7 +145,7 @@ export function exportSvg(objects: BoardObject[], filename = 'mirro-board.svg'):
     return a.id.localeCompare(b.id);
   });
 
-  const bounds = computeBounds(sorted);
+  const bounds = computeBounds(sorted, byId);
   const width = Math.max(100, bounds.maxX - bounds.minX);
   const height = Math.max(100, bounds.maxY - bounds.minY);
 
@@ -127,14 +160,20 @@ export function exportSvg(objects: BoardObject[], filename = 'mirro-board.svg'):
   ];
 
   for (const obj of sorted) {
+    const rot = obj.type !== 'connector' && obj.rotation ? obj.rotation : 0;
+    const cx = obj.x + obj.w / 2;
+    const cy = obj.y + obj.h / 2;
+    if (rot) parts.push(`<g transform="rotate(${rot} ${cx} ${cy})">`);
+
     if (obj.type === 'frame') {
       parts.push(
         `<rect x="${obj.x}" y="${obj.y}" width="${obj.w}" height="${obj.h}" rx="12" fill="${escapeXml(obj.color ?? '#f1f5f9')}" stroke="#94a3b8" stroke-width="1.5"/>`,
         `<text x="${obj.x + 12}" y="${obj.y + 22}" font-family="Inter, sans-serif" font-size="14" font-weight="600" fill="#334155">${escapeXml(obj.text)}</text>`,
       );
     } else if (obj.type === 'sticky' || obj.type === 'rect') {
+      const fallbackFill = obj.type === 'sticky' ? '#FEF08A' : '#FFFFFF';
       parts.push(
-        `<rect x="${obj.x}" y="${obj.y}" width="${obj.w}" height="${obj.h}" rx="8" fill="${escapeXml(obj.color ?? '#FEF08A')}" stroke="#334155" stroke-width="1"/>`,
+        `<rect x="${obj.x}" y="${obj.y}" width="${obj.w}" height="${obj.h}" rx="8" fill="${escapeXml(obj.color ?? fallbackFill)}" stroke="#334155" stroke-width="1"/>`,
         `<text x="${obj.x + 12}" y="${obj.y + 26}" font-family="Inter, sans-serif" font-size="14" fill="#0f172a">${escapeXml(obj.text)}</text>`,
       );
     } else if (obj.type === 'ellipse') {
@@ -152,6 +191,8 @@ export function exportSvg(objects: BoardObject[], filename = 'mirro-board.svg'):
         `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${escapeXml(obj.color ?? '#475569')}" stroke-width="2" marker-end="url(#mirro-arrow)"/>`,
       );
     }
+
+    if (rot) parts.push(`</g>`);
   }
 
   parts.push('</svg>');
