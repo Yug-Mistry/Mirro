@@ -1,5 +1,4 @@
 import crypto from 'node:crypto';
-import bcrypt from 'bcryptjs';
 import { and, eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -19,6 +18,32 @@ import { env } from '../env.js';
 
 function hashToken(raw: string): string {
   return crypto.createHash('sha256').update(raw).digest('hex');
+}
+
+// Lightweight per-IP sliding-window rate limiter for unauthenticated share-link exchange
+const SHARE_LIMIT_WINDOW_MS = 60_000;
+const SHARE_LIMIT_MAX_REQUESTS = 20;
+const shareHitsByIp = new Map<string, number[]>();
+
+function isShareRateLimited(ip: string): boolean {
+  const now = Date.now();
+  const cutoff = now - SHARE_LIMIT_WINDOW_MS;
+  const timestamps = (shareHitsByIp.get(ip) ?? []).filter((t) => t > cutoff);
+  if (timestamps.length >= SHARE_LIMIT_MAX_REQUESTS) {
+    shareHitsByIp.set(ip, timestamps);
+    return true;
+  }
+  timestamps.push(now);
+  shareHitsByIp.set(ip, timestamps);
+  // Bounded map cleanup
+  if (shareHitsByIp.size > 2000) {
+    for (const [key, list] of shareHitsByIp) {
+      const fresh = list.filter((t) => t > cutoff);
+      if (fresh.length === 0) shareHitsByIp.delete(key);
+      else shareHitsByIp.set(key, fresh);
+    }
+  }
+  return false;
 }
 
 export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
@@ -340,6 +365,13 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
   );
 
   app.get<{ Params: { token: string } }>('/api/share/:token', async (request, reply) => {
+    if (isShareRateLimited(request.ip || 'unknown')) {
+      return reply
+        .code(429)
+        .header('retry-after', '60')
+        .send({ error: 'Too many share link requests. Please try again shortly.' });
+    }
+
     const tokenHash = hashToken(request.params.token);
     const [link] = await db
       .select()
@@ -360,7 +392,8 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
     const guestId = crypto.randomUUID();
     const guestEmail = `guest-${guestId}@mirro.local`;
     const guestName = `Guest (${link.role})`;
-    const guestPassHash = await bcrypt.hash(crypto.randomBytes(16).toString('hex'), 6);
+    // Guests authenticate solely via signed JWT; unmatchable sentinel avoids bcrypt CPU DoS.
+    const guestPassHash = `!guest-disabled-${crypto.randomBytes(16).toString('hex')}`;
 
     // Persist guest row in users so FK constraints (comments, ai_jobs, snapshots) succeed
     await db.insert(users).values({

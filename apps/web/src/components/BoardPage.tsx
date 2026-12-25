@@ -112,7 +112,30 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
   const interactionRef = useRef<InteractionState>({ kind: 'idle' });
   const spaceDownRef = useRef(false);
   const rafRef = useRef<number | null>(null);
+  const writeRafRef = useRef<number | null>(null);
+  const pendingWriteRef = useRef<(() => void) | null>(null);
   const editingIdRef = useRef<string | null>(null);
+
+  const flushPendingWrite = useCallback(() => {
+    if (writeRafRef.current !== null) {
+      window.cancelAnimationFrame(writeRafRef.current);
+      writeRafRef.current = null;
+    }
+    const fn = pendingWriteRef.current;
+    pendingWriteRef.current = null;
+    fn?.();
+  }, []);
+
+  const scheduleCoalescedWrite = useCallback((fn: () => void) => {
+    pendingWriteRef.current = fn;
+    if (writeRafRef.current !== null) return;
+    writeRafRef.current = window.requestAnimationFrame(() => {
+      writeRafRef.current = null;
+      const run = pendingWriteRef.current;
+      pendingWriteRef.current = null;
+      run?.();
+    });
+  }, []);
 
   const [tool, setTool] = useState<Tool>('select');
   const [status, setStatus] = useState<ConnectionStatus>('connecting');
@@ -715,26 +738,32 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
       } else {
         deg = Math.round(deg);
       }
-      collabRef.current?.updateObjectFields(state.id, { rotation: deg });
+      scheduleCoalescedWrite(() => {
+        collabRef.current?.updateObjectFields(state.id, { rotation: deg });
+      });
       return;
     }
 
     if (state.kind === 'connector_end') {
       if (state.end === 'start') {
-        collabRef.current?.updateObjectFields(state.id, {
-          fromId: null,
-          x: Math.round(world.x),
-          y: Math.round(world.y),
-          w: Math.round(state.anchorX - world.x) || 1,
-          h: Math.round(state.anchorY - world.y) || 1,
+        scheduleCoalescedWrite(() => {
+          collabRef.current?.updateObjectFields(state.id, {
+            fromId: null,
+            x: Math.round(world.x),
+            y: Math.round(world.y),
+            w: Math.round(state.anchorX - world.x) || 1,
+            h: Math.round(state.anchorY - world.y) || 1,
+          });
         });
       } else {
-        collabRef.current?.updateObjectFields(state.id, {
-          toId: null,
-          x: Math.round(state.anchorX),
-          y: Math.round(state.anchorY),
-          w: Math.round(world.x - state.anchorX) || 1,
-          h: Math.round(world.y - state.anchorY) || 1,
+        scheduleCoalescedWrite(() => {
+          collabRef.current?.updateObjectFields(state.id, {
+            toId: null,
+            x: Math.round(state.anchorX),
+            y: Math.round(state.anchorY),
+            w: Math.round(world.x - state.anchorX) || 1,
+            h: Math.round(world.y - state.anchorY) || 1,
+          });
         });
       }
       return;
@@ -743,7 +772,9 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
     if (state.kind === 'drag') {
       const dx = world.x - state.startWorldX;
       const dy = world.y - state.startWorldY;
-      collabRef.current?.moveObjects(state.ids, state.startPositions, dx, dy);
+      scheduleCoalescedWrite(() => {
+        collabRef.current?.moveObjects(state.ids, state.startPositions, dx, dy);
+      });
       return;
     }
 
@@ -763,11 +794,13 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
         r.y = state.startRect.y + (state.startRect.h - nextH);
         r.h = nextH;
       }
-      collabRef.current?.updateObjectFields(state.id, {
-        x: Math.round(r.x),
-        y: Math.round(r.y),
-        w: Math.round(r.w),
-        h: Math.round(r.h),
+      scheduleCoalescedWrite(() => {
+        collabRef.current?.updateObjectFields(state.id, {
+          x: Math.round(r.x),
+          y: Math.round(r.y),
+          w: Math.round(r.w),
+          h: Math.round(r.h),
+        });
       });
       return;
     }
@@ -795,6 +828,7 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    flushPendingWrite();
     const state = interactionRef.current;
     if (state.kind === 'connector_end') {
       const world = screenToWorld(e.clientX, e.clientY, cameraRef.current);
