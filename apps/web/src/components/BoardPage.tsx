@@ -17,6 +17,7 @@ import {
   getConnectorEndpoints,
   getRotationHandlePos,
   screenToWorld,
+  toLocalPoint,
   worldToScreen,
   type Camera,
   type Rect,
@@ -124,7 +125,7 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
   const [aiEventTick, setAiEventTick] = useState(0);
   const [aiToast, setAiToast] = useState<{ title: string; detail: string; isError?: boolean; showFit?: boolean } | null>(null);
   const aiToastTimerRef = useRef<number | null>(null);
-  const [hoveredOverflow, setHoveredOverflow] = useState<{ text: string; x: number; y: number } | null>(null);
+  const [overflowPopup, setOverflowPopup] = useState<{ id: string; text: string; x: number; y: number } | null>(null);
   const [voiceListening, setVoiceListening] = useState(false);
   const [boardRole, setBoardRole] = useState<'owner' | 'editor' | 'commenter' | 'viewer' | null>(null);
   const [accessDenied, setAccessDenied] = useState(false);
@@ -496,6 +497,7 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
       if (e.key === 'Escape') {
         setOpenMenu(null);
         setShowShortcuts(false);
+        setOverflowPopup(null);
         return;
       }
 
@@ -560,10 +562,39 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (editingObj) commitEditingText();
     if (openMenu) setOpenMenu(null);
+    if (overflowPopup) setOverflowPopup(null);
 
     const sx = e.clientX;
     const sy = e.clientY;
     const world = screenToWorld(sx, sy, cameraRef.current);
+
+    // Check if the click landed inside an object's bottom-right "…" overflow badge
+    if (tool === 'select' && e.button === 0 && !spaceDownRef.current) {
+      const hitBadgeObj = hitTestObject(world.x, world.y);
+      if (
+        hitBadgeObj &&
+        (hitBadgeObj.type === 'sticky' || hitBadgeObj.type === 'rect') &&
+        hitBadgeObj.text
+      ) {
+        const local = toLocalPoint(world.x, world.y, hitBadgeObj);
+        const bx = hitBadgeObj.x + hitBadgeObj.w - 22;
+        const by = hitBadgeObj.y + hitBadgeObj.h - 18;
+        if (local.x >= bx - 2 && local.x <= bx + 20 && local.y >= by - 2 && local.y <= by + 16) {
+          const anchor = worldToScreen(
+            hitBadgeObj.x + hitBadgeObj.w,
+            hitBadgeObj.y + hitBadgeObj.h,
+            cameraRef.current,
+          );
+          setOverflowPopup({
+            id: hitBadgeObj.id,
+            text: hitBadgeObj.text,
+            x: anchor.x + 8,
+            y: anchor.y - 10,
+          });
+          return;
+        }
+      }
+    }
 
     if (e.button === 1 || spaceDownRef.current || tool === 'hand') {
       interactionRef.current = {
@@ -836,30 +867,7 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
         w: size.w,
         h: size.h,
       };
-      setHoveredOverflow(null);
       scheduleRender();
-    } else if (state.kind === 'idle' && tool === 'select') {
-      // Hover tooltip when cursor is over a sticky/rect whose text overflows its height
-      const hit = hitTestObject(world.x, world.y);
-      if (
-        hit &&
-        (hit.type === 'sticky' || hit.type === 'rect') &&
-        hit.text &&
-        hit.text.length > 0
-      ) {
-        const estimatedCharsPerLine = Math.max(8, Math.floor((hit.w - 24) / 7.8));
-        const maxLines = Math.max(1, Math.floor((hit.h - 20) / 19.6));
-        const estimatedLines = hit.text
-          .split('\n')
-          .reduce((sum, p) => sum + Math.max(1, Math.ceil(p.length / estimatedCharsPerLine)), 0);
-        if (estimatedLines > maxLines) {
-          setHoveredOverflow({ text: hit.text, x: sx + 14, y: sy + 14 });
-        } else {
-          setHoveredOverflow((prev) => (prev ? null : prev));
-        }
-      } else {
-        setHoveredOverflow((prev) => (prev ? null : prev));
-      }
     }
 
     if (state.kind === 'connect') {
@@ -1400,27 +1408,58 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
         </div>
       )}
 
-      {hoveredOverflow && (
+      {overflowPopup && (
         <div
           className="floating-panel"
+          onWheel={(e) => e.stopPropagation()}
+          onPointerDown={(e) => e.stopPropagation()}
           style={{
             position: 'fixed',
-            left: Math.min(hoveredOverflow.x, window.innerWidth - 320),
-            top: Math.min(hoveredOverflow.y, window.innerHeight - 180),
-            maxWidth: 300,
+            left: Math.max(12, Math.min(overflowPopup.x, window.innerWidth - 332)),
+            top: Math.max(68, Math.min(overflowPopup.y, window.innerHeight - 240)),
+            width: 310,
             maxHeight: 220,
-            overflowY: 'auto',
+            display: 'flex',
+            flexDirection: 'column',
             padding: '10px 12px',
             fontSize: 12,
             lineHeight: 1.45,
-            whiteSpace: 'pre-wrap',
-            pointerEvents: 'none',
             zIndex: 65,
           }}
         >
-          <div style={{ color: 'var(--text)' }}>{hoveredOverflow.text}</div>
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              marginBottom: 6,
+            }}
+          >
+            <span style={{ fontWeight: 600, fontSize: 11, color: 'var(--muted)' }}>
+              Full text
+            </span>
+            <button
+              className="icon-btn"
+              style={{ height: 22, padding: '0 6px' }}
+              onClick={() => setOverflowPopup(null)}
+              aria-label="Close full text popup"
+            >
+              ✕
+            </button>
+          </div>
+          <div
+            style={{
+              color: 'var(--text)',
+              whiteSpace: 'pre-wrap',
+              overflowY: 'auto',
+              flex: 1,
+              paddingRight: 4,
+            }}
+          >
+            {overflowPopup.text}
+          </div>
           <div style={{ marginTop: 6, fontSize: 10, color: 'var(--muted)' }}>
-            Text overflows box — resize or double-click to edit
+            Resize box or double-click to edit
           </div>
         </div>
       )}
