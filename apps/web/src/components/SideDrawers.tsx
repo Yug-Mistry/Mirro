@@ -37,6 +37,7 @@ export function SideDrawers({
 
   const [versions, setVersions] = useState<VersionDto[]>([]);
   const [versionLabel, setVersionLabel] = useState('');
+  const [confirmRestore, setConfirmRestore] = useState<VersionDto | null>(null);
   const [historyMsg, setHistoryMsg] = useState<string | null>(null);
 
   const loadAiJobs = () => {
@@ -134,11 +135,23 @@ export function SideDrawers({
 
   const handleRestore = async (id: string) => {
     setHistoryMsg(null);
+    setConfirmRestore(null);
     try {
       await api.restoreVersion(boardId, id);
       setHistoryMsg('Board restored!');
     } catch (err) {
       setHistoryMsg(err instanceof Error ? err.message : 'Restore failed');
+    }
+  };
+
+  const handleShareTemplate = async (version: VersionDto) => {
+    setHistoryMsg(null);
+    try {
+      const res = await api.shareVersionAsTemplate(boardId, version.id);
+      await navigator.clipboard?.writeText(res.template_url).catch(() => {});
+      setHistoryMsg(`Template link copied for "${version.label ?? 'Checkpoint'}"`);
+    } catch (err) {
+      setHistoryMsg(err instanceof Error ? err.message : 'Share template failed');
     }
   };
 
@@ -406,8 +419,8 @@ export function SideDrawers({
                   borderRadius: 8,
                   padding: 8,
                   display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
+                  flexDirection: 'column',
+                  gap: 6,
                   fontSize: 12,
                 }}
               >
@@ -417,15 +430,62 @@ export function SideDrawers({
                     {new Date(v.created_at).toLocaleString()}
                   </div>
                 </div>
-                <button
-                  className="secondary-btn"
-                  style={{ height: 28, fontSize: 11 }}
-                  onClick={() => void handleRestore(v.id)}
-                >
-                  Restore
-                </button>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button
+                    className="secondary-btn"
+                    style={{ flex: 1, height: 28, fontSize: 11 }}
+                    onClick={() => setConfirmRestore(v)}
+                  >
+                    Restore
+                  </button>
+                  <button
+                    className="secondary-btn"
+                    style={{ flex: 1, height: 28, fontSize: 11 }}
+                    onClick={() => void handleShareTemplate(v)}
+                  >
+                    Share Template
+                  </button>
+                </div>
               </div>
             ))}
+
+            {confirmRestore && (
+              <div
+                onClick={() => setConfirmRestore(null)}
+                style={{
+                  position: 'fixed',
+                  inset: 0,
+                  background: 'rgba(15, 23, 42, 0.55)',
+                  display: 'grid',
+                  placeItems: 'center',
+                  zIndex: 90,
+                }}
+              >
+                <div
+                  className="floating-panel"
+                  onClick={(e) => e.stopPropagation()}
+                  style={{ width: 340, padding: 20, textAlign: 'left' }}
+                >
+                  <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 8 }}>
+                    Restore Version?
+                  </div>
+                  <div style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 16 }}>
+                    Restore this board to <strong>{confirmRestore.label ?? 'Checkpoint'}</strong> ({new Date(confirmRestore.created_at).toLocaleString()})? This syncs live to all collaborators and removes objects added after this version.
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                    <button className="secondary-btn" onClick={() => setConfirmRestore(null)}>
+                      Cancel
+                    </button>
+                    <button
+                      className="primary-btn"
+                      onClick={() => void handleRestore(confirmRestore.id)}
+                    >
+                      Confirm Restore
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
           </>
         )}
       </div>

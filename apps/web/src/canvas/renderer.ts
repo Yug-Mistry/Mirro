@@ -28,6 +28,26 @@ export interface RenderOptions {
   theme?: 'light' | 'dark';
 }
 
+function drawOverflowBadge(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+): void {
+  const bx = x + w - 22;
+  const by = y + h - 18;
+  drawRoundedRect(ctx, bx, by, 18, 14, 4);
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+  ctx.fill();
+  ctx.font = '700 10px Inter, system-ui, sans-serif';
+  ctx.fillStyle = '#ffffff';
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'center';
+  ctx.fillText('…', bx + 9, by + 6);
+  ctx.textAlign = 'left';
+}
+
 function drawRoundedRect(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -192,10 +212,17 @@ export function renderBoard(opts: RenderOptions): void {
           const lines = textCache.getWrappedLines(ctx, obj.id, obj.text, obj.w - 24, fontSize);
           const lineH = fontSize * 1.4;
           let ty = obj.y + 12;
+          let overflowed = false;
           for (const line of lines) {
-            if (ty + lineH > obj.y + obj.h - 8) break;
+            if (ty + lineH > obj.y + obj.h - 8) {
+              overflowed = true;
+              break;
+            }
             ctx.fillText(line, obj.x + 12, ty);
             ty += lineH;
+          }
+          if (overflowed) {
+            drawOverflowBadge(ctx, obj.x, obj.y, obj.w, obj.h);
           }
         }
         break;
@@ -217,14 +244,19 @@ export function renderBoard(opts: RenderOptions): void {
           ctx.textAlign = 'center';
           const lines = textCache.getWrappedLines(ctx, obj.id, obj.text, obj.w - 20, fontSize);
           const lineH = fontSize * 1.35;
-          const totalH = lines.length * lineH;
+          const maxLines = Math.max(1, Math.floor((obj.h - 12) / lineH));
+          const visibleLines = lines.slice(0, maxLines);
+          const totalH = visibleLines.length * lineH;
           let ty = obj.y + (obj.h - totalH) / 2 + lineH / 2;
           const cx = obj.x + obj.w / 2;
-          for (const line of lines) {
+          for (const line of visibleLines) {
             ctx.fillText(line, cx, ty);
             ty += lineH;
           }
           ctx.textAlign = 'left';
+          if (lines.length > maxLines) {
+            drawOverflowBadge(ctx, obj.x, obj.y, obj.w, obj.h);
+          }
         }
         break;
       }

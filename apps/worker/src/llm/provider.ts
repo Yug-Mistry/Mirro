@@ -8,6 +8,14 @@ export interface LlmJsonRequest<T> {
   mockFactory: () => T;
 }
 
+/** Optional per-async-context fallback hook so job cards show when mock was used. */
+let activeFallbackNotice: string | null = null;
+export function consumeFallbackNotice(): string | null {
+  const msg = activeFallbackNotice;
+  activeFallbackNotice = null;
+  return msg;
+}
+
 async function callOpenAi(systemPrompt: string, userPrompt: string): Promise<string> {
   const res = await fetch('https://api.openai.com/v1/chat/completions', {
     method: 'POST',
@@ -87,6 +95,8 @@ function isRateLimitOrUnavailable(err: unknown): boolean {
   const msg = String(err).toLowerCase();
   return (
     msg.includes('429') ||
+    msg.includes('404') ||
+    msg.includes('model_not_found') ||
     msg.includes('rate limit') ||
     msg.includes('rate_limit') ||
     msg.includes('quota') ||
@@ -143,9 +153,9 @@ export async function generateStructuredJson<T>(req: LlmJsonRequest<T>): Promise
     } catch (err) {
       lastError = err;
       if (isRateLimitOrUnavailable(err)) {
-        console.warn(
-          `[LLM] ${env.LLM_PROVIDER} rate-limited or unavailable (${String(err)}). Falling back to mock.`,
-        );
+        const shortReason = String(err).split('\n')[0]?.slice(0, 180) ?? 'rate limit';
+        activeFallbackNotice = `Used mock fallback (${env.LLM_PROVIDER} limit/unavailable)`;
+        console.warn(`[LLM] ${env.LLM_PROVIDER} rate-limited or unavailable (${shortReason}). Falling back to mock.`);
         return req.schema.parse(req.mockFactory());
       }
     }

@@ -15,6 +15,10 @@ interface BoardTopBarProps {
   setOpenMenu: React.Dispatch<React.SetStateAction<TopBarMenu>>;
   onInsertRetro: () => void;
   onInsertJourney: () => void;
+  templateInput: string;
+  setTemplateInput: (val: string) => void;
+  templateMsg: string | null;
+  onImportTemplate: () => void;
   onExportPng: () => void;
   onExportSvg: () => void;
   onExportPdf: () => void;
@@ -54,6 +58,10 @@ export function BoardTopBar({
   setOpenMenu,
   onInsertRetro,
   onInsertJourney,
+  templateInput,
+  setTemplateInput,
+  templateMsg,
+  onImportTemplate,
   onExportPng,
   onExportSvg,
   onExportPdf,
@@ -161,11 +169,11 @@ export function BoardTopBar({
                 position: 'absolute',
                 top: 40,
                 right: 0,
-                padding: 6,
-                minWidth: 160,
+                padding: 8,
+                minWidth: 250,
                 display: 'flex',
                 flexDirection: 'column',
-                gap: 2,
+                gap: 4,
               }}
             >
               <button className="icon-btn" style={{ justifyContent: 'flex-start' }} onClick={onInsertRetro}>
@@ -174,6 +182,39 @@ export function BoardTopBar({
               <button className="icon-btn" style={{ justifyContent: 'flex-start' }} onClick={onInsertJourney}>
                 User Journey
               </button>
+              <div style={{ height: 1, background: 'var(--border)', margin: '4px 0' }} />
+              <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--muted)', padding: '0 4px' }}>
+                Import shared template
+              </div>
+              <div style={{ display: 'flex', gap: 6, padding: '0 2px' }}>
+                <input
+                  value={templateInput}
+                  onChange={(e) => setTemplateInput(e.target.value)}
+                  placeholder="Paste template URL or token..."
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    padding: '6px 8px',
+                    borderRadius: 6,
+                    border: '1px solid var(--border)',
+                    background: 'var(--surface)',
+                    color: 'var(--text)',
+                    fontSize: 12,
+                  }}
+                />
+                <button
+                  className="primary-btn"
+                  style={{ height: 30, padding: '0 10px', fontSize: 12 }}
+                  onClick={onImportTemplate}
+                >
+                  Import
+                </button>
+              </div>
+              {templateMsg && (
+                <div style={{ fontSize: 11, color: 'var(--accent)', padding: '0 4px' }}>
+                  {templateMsg}
+                </div>
+              )}
             </div>
           )}
         </div>

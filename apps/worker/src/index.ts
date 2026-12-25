@@ -3,6 +3,7 @@ import Redis from 'ioredis';
 import type { AiJobType } from '@mirro/shared';
 import { pool, updateJobProgress } from './db.js';
 import { env } from './env.js';
+import { consumeFallbackNotice } from './llm/provider.js';
 import { runClusterStickies } from './jobs/clusterStickies.js';
 import { runCritiqueDesign } from './jobs/critiqueDesign.js';
 import { runSummarizeBoard } from './jobs/summarizeBoard.js';
@@ -58,14 +59,22 @@ const worker = new Worker<AiQueuePayload>(
           break;
       }
 
-      await updateJobProgress(jobId, 'COMPLETED', 100, 'Completed', { resultJson: result });
+      const fallbackNotice = consumeFallbackNotice();
+      const finalStage = fallbackNotice ?? 'Completed';
+      if (fallbackNotice) {
+        console.log(`[AI] Job ${jobId} (${jobType}) completed with mock fallback.`);
+      } else {
+        console.log(`[AI] Job ${jobId} (${jobType}) completed via ${env.LLM_PROVIDER}.`);
+      }
+
+      await updateJobProgress(jobId, 'COMPLETED', 100, finalStage, { resultJson: result });
       await syncClient.emitEvent(boardId, {
         type: 'ai_complete',
         boardId,
         jobId,
         status: 'COMPLETED',
         progress: 100,
-        stage: 'Completed',
+        stage: finalStage,
       });
       return result;
     } catch (err) {

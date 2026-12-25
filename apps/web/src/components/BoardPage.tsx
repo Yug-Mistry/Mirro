@@ -122,6 +122,9 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
   const [openMenu, setOpenMenu] = useState<TopBarMenu>(null);
   const [activeDrawer, setActiveDrawer] = useState<DrawerTab>(null);
   const [aiEventTick, setAiEventTick] = useState(0);
+  const [aiToast, setAiToast] = useState<{ title: string; detail: string; isError?: boolean; showFit?: boolean } | null>(null);
+  const aiToastTimerRef = useRef<number | null>(null);
+  const [hoveredOverflow, setHoveredOverflow] = useState<{ text: string; x: number; y: number } | null>(null);
   const [voiceListening, setVoiceListening] = useState(false);
   const [boardRole, setBoardRole] = useState<'owner' | 'editor' | 'commenter' | 'viewer' | null>(null);
   const [accessDenied, setAccessDenied] = useState(false);
@@ -150,6 +153,8 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteRole, setInviteRole] = useState<'editor' | 'commenter' | 'viewer'>('editor');
   const [inviteMsg, setInviteMsg] = useState<string | null>(null);
+  const [templateInput, setTemplateInput] = useState('');
+  const [templateMsg, setTemplateMsg] = useState<string | null>(null);
   const [unreadCount, setUnreadCount] = useState(0);
   const [objectCount, setObjectCount] = useState(0);
 
@@ -329,6 +334,35 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
         onAppEvent: (evt) => {
           if (evt.type === 'ai_progress' || evt.type === 'ai_complete' || evt.type === 'ai_undone') {
             setAiEventTick((t) => t + 1);
+          }
+          const showToast = (toast: { title: string; detail: string; isError?: boolean; showFit?: boolean }) => {
+            setAiToast(toast);
+            if (aiToastTimerRef.current !== null) {
+              window.clearTimeout(aiToastTimerRef.current);
+            }
+            aiToastTimerRef.current = window.setTimeout(() => {
+              setAiToast(null);
+              aiToastTimerRef.current = null;
+            }, 6000);
+          };
+
+          if (evt.type === 'ai_complete') {
+            showToast({
+              title: 'AI task completed',
+              detail: evt.stage ?? 'Result synced to all collaborators.',
+              showFit: true,
+            });
+          } else if (evt.type === 'ai_undone') {
+            showToast({
+              title: 'AI edit undone',
+              detail: 'Reverted cleanly for everyone on the board.',
+            });
+          } else if (evt.type === 'ai_progress' && evt.status === 'FAILED') {
+            showToast({
+              title: 'AI task failed',
+              detail: evt.stage ?? 'Please try again.',
+              isError: true,
+            });
           }
         },
         onUndoStateChange: (undo, redo) => {
@@ -802,7 +836,30 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
         w: size.w,
         h: size.h,
       };
+      setHoveredOverflow(null);
       scheduleRender();
+    } else if (state.kind === 'idle' && tool === 'select') {
+      // Hover tooltip when cursor is over a sticky/rect whose text overflows its height
+      const hit = hitTestObject(world.x, world.y);
+      if (
+        hit &&
+        (hit.type === 'sticky' || hit.type === 'rect') &&
+        hit.text &&
+        hit.text.length > 0
+      ) {
+        const estimatedCharsPerLine = Math.max(8, Math.floor((hit.w - 24) / 7.8));
+        const maxLines = Math.max(1, Math.floor((hit.h - 20) / 19.6));
+        const estimatedLines = hit.text
+          .split('\n')
+          .reduce((sum, p) => sum + Math.max(1, Math.ceil(p.length / estimatedCharsPerLine)), 0);
+        if (estimatedLines > maxLines) {
+          setHoveredOverflow({ text: hit.text, x: sx + 14, y: sy + 14 });
+        } else {
+          setHoveredOverflow((prev) => (prev ? null : prev));
+        }
+      } else {
+        setHoveredOverflow((prev) => (prev ? null : prev));
+      }
     }
 
     if (state.kind === 'connect') {
@@ -1044,6 +1101,72 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
     }
   };
 
+  const handleImportTemplate = async () => {
+    const raw = templateInput.trim();
+    if (!raw) return;
+    setTemplateMsg(null);
+    try {
+      let token = raw;
+      try {
+        const parsed = new URL(raw);
+        token = parsed.searchParams.get('template') ?? raw;
+      } catch {
+        // raw token string
+      }
+      const res = await api.getTemplateByToken(token);
+      if (res.objects.length === 0) {
+        setTemplateMsg('Template is empty.');
+        return;
+      }
+      const anchor = findOpenTemplateAnchor();
+      let minX = Infinity;
+      let minY = Infinity;
+      for (const o of res.objects) {
+        if (typeof o.x === 'number') minX = Math.min(minX, o.x);
+        if (typeof o.y === 'number') minY = Math.min(minY, o.y);
+      }
+      const offsetX = Number.isFinite(minX) ? anchor.x - minX : 0;
+      const offsetY = Number.isFinite(minY) ? anchor.y - minY : 0;
+
+      const idMap = new Map<string, string>();
+      for (const o of res.objects) {
+        if (typeof o.id === 'string') {
+          idMap.set(o.id, crypto.randomUUID());
+        }
+      }
+
+      const batch = res.objects.map((o) => {
+        const oldId = typeof o.id === 'string' ? o.id : undefined;
+        const oldParent = typeof o.parentFrameId === 'string' ? o.parentFrameId : undefined;
+        const oldFrom = typeof o.fromId === 'string' ? o.fromId : undefined;
+        const oldTo = typeof o.toId === 'string' ? o.toId : undefined;
+        return {
+          id: oldId ? idMap.get(oldId) : undefined,
+          type: (o.type as BoardObjectType) ?? 'sticky',
+          x: (typeof o.x === 'number' ? o.x : 0) + offsetX,
+          y: (typeof o.y === 'number' ? o.y : 0) + offsetY,
+          w: typeof o.w === 'number' ? o.w : 200,
+          h: typeof o.h === 'number' ? o.h : 140,
+          text: typeof o.text === 'string' ? o.text : '',
+          color: typeof o.color === 'string' ? o.color : undefined,
+          rotation: typeof o.rotation === 'number' ? o.rotation : undefined,
+          parentFrameId: oldParent ? idMap.get(oldParent) : undefined,
+          fromId: oldFrom ? idMap.get(oldFrom) : undefined,
+          toId: oldTo ? idMap.get(oldTo) : undefined,
+        };
+      });
+
+      collabRef.current?.insertObjectsBatch(batch);
+      cameraRef.current = { x: 80 - anchor.x * 0.85, y: 80 - anchor.y * 0.85, zoom: 0.85 };
+      setZoomPct(85);
+      scheduleRender();
+      setTemplateInput('');
+      setTemplateMsg(`Imported "${res.label}" (${res.objects.length} objects)`);
+    } catch (err) {
+      setTemplateMsg(err instanceof Error ? err.message : 'Import failed');
+    }
+  };
+
   const handleShare = async (role: 'editor' | 'commenter' | 'viewer') => {
     setOpenMenu(null);
     try {
@@ -1144,6 +1267,10 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
           setZoomPct(85);
           scheduleRender();
         }}
+        templateInput={templateInput}
+        setTemplateInput={setTemplateInput}
+        templateMsg={templateMsg}
+        onImportTemplate={() => void handleImportTemplate()}
         onExportPng={() => {
           exportPng(Array.from(objectsByIdRef.current.values()));
           setOpenMenu(null);
@@ -1270,6 +1397,74 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
               ))}
             </div>
           </div>
+        </div>
+      )}
+
+      {hoveredOverflow && (
+        <div
+          className="floating-panel"
+          style={{
+            position: 'fixed',
+            left: Math.min(hoveredOverflow.x, window.innerWidth - 320),
+            top: Math.min(hoveredOverflow.y, window.innerHeight - 180),
+            maxWidth: 300,
+            maxHeight: 220,
+            overflowY: 'auto',
+            padding: '10px 12px',
+            fontSize: 12,
+            lineHeight: 1.45,
+            whiteSpace: 'pre-wrap',
+            pointerEvents: 'none',
+            zIndex: 65,
+          }}
+        >
+          <div style={{ color: 'var(--text)' }}>{hoveredOverflow.text}</div>
+          <div style={{ marginTop: 6, fontSize: 10, color: 'var(--muted)' }}>
+            Text overflows box — resize or double-click to edit
+          </div>
+        </div>
+      )}
+
+      {aiToast && (
+        <div
+          className="floating-panel"
+          style={{
+            position: 'fixed',
+            top: 68,
+            left: 118,
+            minWidth: 260,
+            maxWidth: 340,
+            padding: '12px 14px',
+            borderLeft: `4px solid ${aiToast.isError ? 'var(--danger)' : 'var(--ok)'}`,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 6,
+            zIndex: 75,
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={{ fontWeight: 700, fontSize: 13 }}>{aiToast.title}</span>
+            <button
+              className="icon-btn"
+              style={{ height: 22, padding: '0 6px' }}
+              onClick={() => setAiToast(null)}
+            >
+              ✕
+            </button>
+          </div>
+          <div style={{ fontSize: 12, color: 'var(--muted)' }}>{aiToast.detail}</div>
+          {aiToast.showFit && (
+            <button
+              className="secondary-btn"
+              style={{ height: 28, fontSize: 12, alignSelf: 'flex-start' }}
+              onClick={() => {
+                handleFitToScreen();
+                setAiToast(null);
+              }}
+            >
+              Fit to Screen
+            </button>
+          )}
         </div>
       )}
 

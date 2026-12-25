@@ -603,6 +603,25 @@ export class DocManager {
     return { undone: true };
   }
 
+  public async getSnapshotObjects(snapshotId: string): Promise<BoardObject[] | null> {
+    const snapRes = await pool.query<{ state_bytes: Buffer }>(
+      'SELECT state_bytes FROM board_snapshots WHERE id = $1 LIMIT 1',
+      [snapshotId],
+    );
+    if (!snapRes.rows[0]) return null;
+
+    const tempDoc = new Y.Doc();
+    Y.applyUpdate(tempDoc, new Uint8Array(snapRes.rows[0].state_bytes));
+    const tempObjects = tempDoc.getMap<Y.Map<unknown>>('objects');
+
+    const list: BoardObject[] = [];
+    tempObjects.forEach((value, key) => {
+      const obj = readObjectMap(key, value);
+      if (obj) list.push(obj);
+    });
+    return list;
+  }
+
   /**
    * Forward-diff snapshot restore (never re-applies raw old snapshot bytes).
    */

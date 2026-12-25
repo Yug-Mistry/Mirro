@@ -189,6 +189,18 @@ export async function registerInternalRpc(
     },
   );
 
+  app.get<{ Params: { snapshotId: string } }>(
+    '/internal/snapshots/:snapshotId/objects',
+    { preHandler: requireInternalSecret },
+    async (request, reply) => {
+      const objects = await docManager.getSnapshotObjects(request.params.snapshotId);
+      if (!objects) {
+        return reply.code(404).send({ error: 'Snapshot not found' });
+      }
+      return reply.code(200).send({ objects });
+    },
+  );
+
   app.post<{ Params: { boardId: string } }>(
     '/internal/docs/:boardId/restore',
     { preHandler: requireInternalSecret },

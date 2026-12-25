@@ -215,6 +215,21 @@ export const api = {
       { method: 'POST' },
     );
   },
+  shareVersionAsTemplate(boardId: string, snapshotId: string) {
+    return request<{ token: string; label: string; template_url: string }>(
+      `/api/boards/${encodeURIComponent(boardId)}/versions/${encodeURIComponent(snapshotId)}/share-template`,
+      { method: 'POST' },
+    );
+  },
+  getTemplateByToken(token: string) {
+    return request<{ label: string; objects: Array<Record<string, unknown>> }>(
+      '/api/templates/import',
+      {
+        method: 'POST',
+        body: JSON.stringify({ token }),
+      },
+    );
+  },
   listAiJobs(boardId: string) {
     return request<{ jobs: AiJobDto[] }>(`/api/boards/${encodeURIComponent(boardId)}/ai/jobs`);
   },
