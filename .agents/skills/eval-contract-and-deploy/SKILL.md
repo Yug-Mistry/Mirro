@@ -15,4 +15,4 @@ description: Protect Mirro's exact automated eval test hooks, browser token hand
 - **2-node testing & 2k benchmark:**
   - Route `sync-1` and `sync-2` locally via `infra/nginx.conf` (or explicit WS ports) in `docker-compose.yml` to verify Redis pub/sub for both doc updates and awareness.
   - Keep `scripts/seed-2k.ts` runnable to verify `<2s` load and smooth panning at 2,000 objects before deploy.
-- **Public repo check:** Verify the public GitHub repo was created after the brief unlocked and has a concise README with setup, architecture, CRDT/compaction/AI-undo explanation, and test commands.
+- **Public repo check:** Ensure the README concisely covers setup, architecture, CRDT/compaction/AI-undo design, and test commands.

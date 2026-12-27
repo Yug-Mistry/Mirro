@@ -42,52 +42,29 @@ export function BoardToolbar({
 }: BoardToolbarProps) {
   return (
     <>
-      {/* Left Toolbar */}
-      <div
-        className="floating-panel"
-        style={{
-          position: 'fixed',
-          left: 12,
-          top: '50%',
-          transform: 'translateY(-50%)',
-          padding: 6,
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 4,
-          zIndex: 20,
-        }}
-      >
+      {/* Left Toolbar (bottom strip on mobile) */}
+      <div className="floating-panel board-toolbar">
         {TOOL_BUTTONS.map((btn) => (
           <button
             key={btn.tool}
-            className={`icon-btn ${tool === btn.tool ? 'active' : ''}`}
+            className={`icon-btn board-toolbar-btn ${tool === btn.tool ? 'active' : ''}`}
             onClick={() => onSelectTool(btn.tool)}
             title={`${btn.label} (${btn.key})`}
-            style={{ justifyContent: 'space-between', minWidth: 88 }}
           >
             <span>{btn.label}</span>
-            <span style={{ fontSize: 11, color: 'var(--muted)' }}>{btn.key}</span>
+            <span className="tool-key" style={{ fontSize: 11, color: 'var(--muted)' }}>
+              {btn.key}
+            </span>
           </button>
         ))}
       </div>
 
       {/* Selection Bar */}
       {selectedCount > 0 && (
-        <div
-          className="floating-panel"
-          style={{
-            position: 'fixed',
-            bottom: 18,
-            left: '50%',
-            transform: 'translateX(-50%)',
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-            padding: '6px 12px',
-            zIndex: 20,
-          }}
-        >
-          <span style={{ fontSize: 12, fontWeight: 600 }}>{selectedCount} selected</span>
+        <div className="floating-panel selection-bar">
+          <span style={{ fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap', flexShrink: 0 }}>
+            {selectedCount} selected
+          </span>
           {STICKY_COLORS.map((c) => (
             <button
               key={c}
@@ -98,6 +75,7 @@ export function BoardToolbar({
                 borderRadius: '50%',
                 border: selectedColor === c ? '2px solid #2563eb' : '1px solid #cbd5e1',
                 background: c,
+                flexShrink: 0,
               }}
               aria-label={`Color ${c}`}
             />

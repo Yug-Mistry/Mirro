@@ -11,15 +11,15 @@ apps/web (React + Canvas 2D + rbush + Yjs + y-indexeddb)
                                          ▲
                                          │ Internal RPC (single CRDT write path)
                                          │
-                                    apps/worker (BullMQ + mock|openai|gemini + dagre)
+                                    apps/worker (BullMQ + mock|openai|gemini|groq + dagre)
 
 Infrastructure: PostgreSQL 16 + Redis 7 (+ optional infra/nginx.conf for 2-node sync)
 ```
 
 - **`packages/shared`**: Strict TypeScript types, Zod DTOs, WS message enums (`0=SYNC`, `1=AWARENESS`, `2=APP_EVENT`), CRDT origins, and RBAC helpers.
-- **`apps/api`**: Auth (JWT), owner-scoped workspaces, boards, share links, server-enforced `owner`/`editor`/`commenter`/`viewer` RBAC, comments/`@mentions`/notifications, version history, AI job enqueue/undo, and env-gated `/api/eval/*`.
-- **`apps/sync`**: In-memory `Y.Doc` cache (`objects: Y.Map<Y.Map<unknown>>`), WebSocket RBAC enforcement, Redis pub/sub bridging **both** doc updates and awareness across replicas, `BIGSERIAL`-watermark compaction, forward-diff version restore, and commit-time AI undo manifests.
-- **`apps/worker`**: Async BullMQ worker implementing `cluster_stickies`, `text_to_diagram` (`dagre` layout), `summarize_board`, and bonus `critique_design`. Uses `LLM_PROVIDER=mock|openai|gemini`.
+- **`apps/api`**: Auth (JWT), owner-scoped workspaces, boards, share links, optional email invites (`email.ts` via SMTP/Resend), server-enforced `owner`/`editor`/`commenter`/`viewer` RBAC, comments/`@mentions`/notifications, version history, AI job enqueue/undo, and env-gated `/api/eval/*`.
+- **`apps/sync`**: In-memory `Y.Doc` cache (`objects: Y.Map<Y.Map<unknown>>`), WebSocket RBAC enforcement, Redis pub/sub bridging doc updates, awareness, app events, and live role changes across replicas, `BIGSERIAL`-watermark compaction, forward-diff version restore, and commit-time AI undo manifests.
+- **`apps/worker`**: Async BullMQ worker implementing `cluster_stickies`, `text_to_diagram` (`dagre` layout), `summarize_board`, and bonus `critique_design`. Uses `LLM_PROVIDER=mock|openai|gemini|groq` (default model `llama-3.3-70b-versatile`).
 - **`apps/web`**: DPR-scaled Canvas 2D renderer with bulk `rbush.load()`, cached text wrapping, flat offset shadows (no `shadowBlur`), LOD below `zoom < 0.35`, inline HTML `<textarea>` editor, connector auto-follow, frame child drag, `Retro`/`User Journey` templates, clamped PNG/SVG/PDF export, and bonus Voice-to-Sticky.
 
 ## Quick Start (Local)
@@ -55,6 +55,23 @@ Benchmark a 2,000-object board:
 pnpm seed:2k
 ```
 
+Run tests:
+
+```bash
+pnpm test
+pnpm test:e2e
+```
+
+## Cloud Deployment (Render + Vercel + Neon + Redis Cloud)
+
+- **Frontend (`apps/web`) → Vercel:** Configured via `vercel.json` (repo root) and `apps/web/vercel.json` (SPA rewrites + `@mirro/shared` workspace build). Set `VITE_API_URL=https://<render-service>.onrender.com` and `VITE_SYNC_WS_URL=wss://<render-service>.onrender.com`.
+- **Backend (`api` + `sync` + `worker`) → Render Free (Docker):** Configured via `Dockerfile`, `render.yaml`, and `infra/render-start.mjs`. Runs all 3 backend processes in one container behind a lightweight Node HTTP/WS proxy:
+  - Routes `/ws/*` and WebSocket upgrades → `apps/sync` (`127.0.0.1:4001`)
+  - Exposes `/ping` (liveness check that avoids waking Neon Postgres) and `/health/sync`
+  - Blocks public `/internal/*` RPC routes (`404`)
+  - Uses `--conditions=production` so Node loads compiled `packages/shared/dist/index.js`
+  - Uses Neon **pooled** (`-pooler`) URL for `DATABASE_URL` (run `pnpm db:migrate` once with the **direct** URL) and Redis Cloud (`noeviction` policy) for `REDIS_URL`
+
 ## Automated Eval Hooks (`ENABLE_EVAL_HOOKS=true`)
 
 - `POST /api/eval/session` → creates a workspace, board, and 4 users with UUID-unique emails; returns `{ board_id, owner_token, editor_token, commenter_token, viewer_token }`.
@@ -64,7 +81,7 @@ pnpm seed:2k
 
 All browser clients also support `/boards/:boardId?token=<jwt>` and `/share/:token`.
 
-## Walkthrough Highlights
+## Design Highlights
 
 1. **How the CRDT resolves conflicts:** Each object is a field-level `Y.Map` inside `objects`. Concurrent edits to different fields (e.g., `text` and `x`) merge cleanly; same-field conflicts converge deterministically via Yjs Lamport timestamp + clientID ordering. Numeric `zIndex` replaces a `Y.Array` `zOrder` to prevent duplicate/orphan IDs during concurrent offline edits.
 2. **How snapshots and updates are stored:** Full `Y.encodeStateAsUpdate` binaries are stored in `board_snapshots.state_bytes` (`is_version` separates manual checkpoints from auto-compaction). Incremental deltas are appended to `board_updates`. Compaction runs under a Redis lock strictly up to `BIGSERIAL` watermark `maxId` and deletes only `id <= maxId`, so concurrent writes on another sync replica are never dropped. Version restore computes a forward CRDT diff against the target snapshot so deleted objects are never resurrected.

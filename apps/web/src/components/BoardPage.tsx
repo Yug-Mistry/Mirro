@@ -127,6 +127,7 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
   const aiToastTimerRef = useRef<number | null>(null);
   const [overflowPopup, setOverflowPopup] = useState<{ id: string; text: string; x: number; y: number } | null>(null);
   const [voiceListening, setVoiceListening] = useState(false);
+  const voiceRecognitionRef = useRef<{ stop: () => void; abort: () => void } | null>(null);
   const [boardRole, setBoardRole] = useState<'owner' | 'editor' | 'commenter' | 'viewer' | null>(null);
   const [accessDenied, setAccessDenied] = useState(false);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
@@ -223,6 +224,14 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
       scheduleRender();
     }
   }, [tool, scheduleRender]);
+
+  // Stop any active speech recognition if the board view unmounts
+  useEffect(() => {
+    return () => {
+      voiceRecognitionRef.current?.abort();
+      voiceRecognitionRef.current = null;
+    };
+  }, []);
 
   // Sync theme to document root + localStorage and redraw canvas
   useEffect(() => {
@@ -1020,14 +1029,38 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
     collabRef.current?.stopCapturing();
   };
 
+  const showNotice = useCallback(
+    (title: string, detail: string, isError = false, ms = 3500) => {
+      setAiToast({ title, detail, isError });
+      if (aiToastTimerRef.current !== null) {
+        window.clearTimeout(aiToastTimerRef.current);
+      }
+      aiToastTimerRef.current = window.setTimeout(() => {
+        setAiToast(null);
+        aiToastTimerRef.current = null;
+      }, ms);
+    },
+    [],
+  );
+
   const handleVoiceToSticky = () => {
+    if (boardRole === 'viewer' || boardRole === 'commenter') {
+      showNotice('Read-only access', 'You need editor permission to add voice stickies.', true);
+      return;
+    }
+
+    // Second click stops active listening cleanly
+    if (voiceRecognitionRef.current) {
+      voiceRecognitionRef.current.stop();
+      return;
+    }
+
     const SpeechCtor =
       (window as unknown as Record<string, unknown>).SpeechRecognition ??
       (window as unknown as Record<string, unknown>).webkitSpeechRecognition;
 
     if (typeof SpeechCtor !== 'function') {
-      setShareMsg('Voice requires Chrome/Edge');
-      window.setTimeout(() => setShareMsg(null), 2500);
+      showNotice('Voice unavailable', 'Voice-to-sticky requires Chrome, Edge, or Safari over HTTPS.', true);
       return;
     }
 
@@ -1036,18 +1069,26 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
       interimResults: boolean;
       maxAlternatives: number;
       onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-      onerror: (() => void) | null;
+      onerror: ((event: { error?: string }) => void) | null;
       onend: (() => void) | null;
       start: () => void;
+      stop: () => void;
+      abort: () => void;
     })();
 
     recognition.lang = 'en-US';
     recognition.interimResults = false;
     recognition.maxAlternatives = 1;
+    voiceRecognitionRef.current = recognition;
     setVoiceListening(true);
 
     recognition.onresult = (event) => {
-      const transcript = event.results[0]?.[0]?.transcript?.trim();
+      const parts: string[] = [];
+      for (let i = 0; i < event.results.length; i++) {
+        const piece = event.results[i]?.[0]?.transcript?.trim();
+        if (piece) parts.push(piece);
+      }
+      const transcript = parts.join(' ').trim();
       if (transcript) {
         const center = screenToWorld(window.innerWidth / 2, window.innerHeight / 2, cameraRef.current);
         collabRef.current?.createObject({
@@ -1059,11 +1100,40 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
           text: transcript,
           color: '#FEF08A',
         });
+        showNotice('Voice sticky added', transcript.length > 72 ? `${transcript.slice(0, 72)}…` : transcript);
+      } else {
+        showNotice('No speech heard', 'Try speaking a bit closer to the microphone.', true);
       }
     };
-    recognition.onerror = () => setVoiceListening(false);
-    recognition.onend = () => setVoiceListening(false);
-    recognition.start();
+
+    recognition.onerror = (event) => {
+      const code = event?.error;
+      if (code === 'aborted') return;
+      const msg =
+        code === 'not-allowed' || code === 'service-not-allowed'
+          ? 'Microphone permission denied. Allow mic access in browser settings.'
+          : code === 'no-speech'
+            ? 'No speech detected. Try again.'
+            : code === 'audio-capture'
+              ? 'No microphone found.'
+              : code === 'network'
+                ? 'Speech recognition network error.'
+                : `Voice error${code ? `: ${code}` : ''}.`;
+      showNotice('Voice failed', msg, true);
+    };
+
+    recognition.onend = () => {
+      voiceRecognitionRef.current = null;
+      setVoiceListening(false);
+    };
+
+    try {
+      recognition.start();
+    } catch (err) {
+      voiceRecognitionRef.current = null;
+      setVoiceListening(false);
+      showNotice('Voice failed', err instanceof Error ? err.message : 'Could not start microphone.', true);
+    }
   };
 
   const handleClearBoard = async () => {
@@ -1214,7 +1284,7 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
     : undefined;
 
   return (
-    <div style={{ position: 'relative', width: '100vw', height: '100vh', overflow: 'hidden' }}>
+    <div className="board-shell">
       <canvas
         ref={canvasRef}
         onPointerDown={handlePointerDown}
@@ -1355,9 +1425,9 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
           }}
         >
           <div
-            className="floating-panel"
+            className="floating-panel modal-card"
             onClick={(e) => e.stopPropagation()}
-            style={{ width: 380, padding: 20, maxHeight: '80vh', overflowY: 'auto' }}
+            style={{ padding: 20 }}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
               <span style={{ fontWeight: 700, fontSize: 15 }}>Keyboard Shortcuts</span>
@@ -1386,7 +1456,7 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
                 ['Close menu / modal', 'Escape'],
                 ['Toggle shortcuts', '?'],
               ].map(([label, shortcut]) => (
-                <div key={label} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div key={label} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
                   <span style={{ color: 'var(--text)' }}>{label}</span>
                   <kbd
                     style={{
@@ -1397,6 +1467,8 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
                       background: 'var(--hover-bg)',
                       border: '1px solid var(--border)',
                       color: 'var(--text)',
+                      whiteSpace: 'nowrap',
+                      flexShrink: 0,
                     }}
                   >
                     {shortcut}
@@ -1415,9 +1487,9 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
           onPointerDown={(e) => e.stopPropagation()}
           style={{
             position: 'fixed',
-            left: Math.max(12, Math.min(overflowPopup.x, window.innerWidth - 332)),
+            left: Math.max(12, Math.min(overflowPopup.x, window.innerWidth - Math.min(310, window.innerWidth - 24) - 12)),
             top: Math.max(68, Math.min(overflowPopup.y, window.innerHeight - 240)),
-            width: 310,
+            width: 'min(310px, calc(100vw - 24px))',
             maxHeight: 220,
             display: 'flex',
             flexDirection: 'column',
@@ -1466,19 +1538,13 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
 
       {aiToast && (
         <div
-          className="floating-panel"
+          className="floating-panel ai-toast"
           style={{
-            position: 'fixed',
-            top: 68,
-            left: 118,
-            minWidth: 260,
-            maxWidth: 340,
             padding: '12px 14px',
             borderLeft: `4px solid ${aiToast.isError ? 'var(--danger)' : 'var(--ok)'}`,
             display: 'flex',
             flexDirection: 'column',
             gap: 6,
-            zIndex: 75,
           }}
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -1518,7 +1584,7 @@ export function BoardPage({ boardId, token, user, onBack }: BoardPageProps) {
             zIndex: 80,
           }}
         >
-          <div className="floating-panel" style={{ padding: 24, maxWidth: 360, textAlign: 'center' }}>
+          <div className="floating-panel modal-card" style={{ padding: 24, textAlign: 'center' }}>
             <div style={{ fontWeight: 700, marginBottom: 8 }}>No access to this board</div>
             <div style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 16 }}>
               This board belongs to another account or share link. Sign in with an authorized account or reopen the share link.

@@ -1,14 +1,13 @@
-# Mirro — Implementation Plan (`PLAN.md`)
+# Mirro — Implementation Spec (`PLAN.md`)
 
 **Product:** Mirro — Realtime Collaborative Whiteboard with an AI Facilitator  
-**Timebox:** 48 hours (2-day sprint)  
-**Objective:** Deliver a production-ready, multi-service, Yjs CRDT-backed whiteboard that satisfies all mandatory requirements (M1–M6), high-ROI good-to-haves (G1–G2), bonus features (AI critique, voice-to-sticky, 2-node Redis pub/sub), exact automated REST/CRDT evaluation hooks, and live walkthrough inspections.
+**Objective:** Multi-service, Yjs CRDT-backed whiteboard with Canvas 2D rendering, offline editing, RBAC, comments, version history, async AI facilitator workflows, and optional automated evaluation hooks.
 
 ---
 
 ## 1. Executive Decisions & Scope Boundaries
 
-To eliminate ambiguity and keep a 2-day build focused on the 100 base + 30 bonus evaluation points:
+Core architecture and scope decisions for Mirro v1:
 
 | Decision | Chosen Standard | Rationale |
 | :--- | :--- | :--- |
@@ -20,8 +19,6 @@ To eliminate ambiguity and keep a 2-day build focused on the 100 base + 30 bonus
 | **Canvas Renderer** | **HTML5 Canvas 2D + `rbush` spatial index + `<textarea>` overlay** | Meets `<2s` load and smooth panning at 2,000 objects with culling, text-wrap caching, and native DOM text/IME editing (no canvas caret/selection reinventing). |
 | **AI Provider** | **`LLM_PROVIDER=mock\|openai\|gemini`** thin adapter | Keeps worker vendor-agnostic, enforces Zod validation before any CRDT write, and gives deterministic mock mode for CI/Playwright tests. |
 | **Eval Hooks** | Env-gated via `ENABLE_EVAL_HOOKS` | `false` by default; **must be set to `true` on the eval deployment**. Routes directly through `apps/sync` so headless tests and browsers share the exact same live CRDT state. |
-
-**Hour-0 Pre-flight Check:** Confirm the **public GitHub repository** was created *after* the brief unlocked.
 
 **Out of scope for v1:** Real-time video/audio calling, `workspace_members` RBAC (workspaces are owner-managed; sharing happens via board-level `board_members` and share links), enterprise SSO/SCIM, custom plugins, third-party Jira/Slack integrations, and billing.
 
@@ -430,23 +427,7 @@ All jobs run asynchronously via BullMQ, emit progress (`0–100%` + `stage`) via
 
 ---
 
-## 12. 48-Hour Execution Schedule & Cutlines
-
-**Bonus ROI Ranking:** (1) **AI critique leaving comments** (~1.5 hrs, reuses worker + comments), (2) **Voice to sticky** (~1 hr, browser Web Speech API), (3) **2-node Redis pub/sub** (architected from Day 1, verified via Docker + cloud replicas).
-
-| Window | Focus | Exit Gate / Cutline |
-| :--- | :--- | :--- |
-| **Day 1 · Hr 0–4** | Hour-0 public repo check, pnpm workspaces, Docker (`postgres`, `redis`), Drizzle migrations, auth, owner-scoped workspaces, RBAC middleware, `/api/eval/session`, `/health` | `eval/session` returns 4 working tokens; unauthorized roles return `403`. |
-| **Day 1 · Hr 4–10** | `apps/sync` (`Y.Doc` cache, WS RBAC w/ `SyncStep1` reply, `redisBridge` w/ `originNodeId` + awareness + `appEvents`, internal RPC), `apps/api` `/objects` proxy, snapshot + delta persistence | Concurrent REST `POST`/`PATCH` + 2 WS clients converge live; `404` on unknown `PATCH`. |
-| **Day 1 · Hr 10–18** | `apps/web` Canvas 2D + `rbush` + 6 primitives + `<textarea>` editor + move/resize/marquee + connector auto-follow + frame drag + `UndoManager` + live cursors + `y-indexeddb` + connection pill | 2+ browsers edit concurrently with live cursors; offline edits merge cleanly. |
-| **Day 2 · Hr 18–26** | `apps/worker` BullMQ + `mock\|openai\|gemini` adapter + Zod + `dagre`/grid layout + `cluster_stickies`, `text_to_diagram`, `summarize_board` + progress events + commit-time `ai_batches` conditional undo | All 3 AI workflows run async with progress, sync to all clients, and undo cleanly. |
-| **Day 2 · Hr 26–32** | `BIGSERIAL` watermark compaction, forward-diff restore, comments/`@mentions`/notifications, 2 templates, clamped PNG/SVG/PDF export | Restore doesn't resurrect deletes; mentions trigger notifications; exports work. |
-| **Day 2 · Hr 32–38** | `seed-2k.ts` benchmark (`<2s` load + text-wrap cache smooth pan), then **AI critique** + **voice-to-sticky** + verify `sync-1`/`sync-2` pub/sub | 2k board loads `<2s`; bonus features verified live. *(Cut voice before cutting core QA if behind.)* |
-| **Day 2 · Hr 38–48** | Playwright 6-browser + offline + 2k + 2-node tests, cloud deploy with `ENABLE_EVAL_HOOKS=true`, smoke test live URL, README & walkthrough rehearsal | All eval hooks green on deployed URL; public repo clean & documented. |
-
----
-
-## 13. Technical Risks & Mitigations
+## 12. Technical Risks & Mitigations
 
 1. **Split-brain REST vs. CRDT:** Every mutation goes through `apps/sync` internal RPC; no direct DB writes to object state.
 2. **Multi-node compaction dropping writes:** Use `board_updates.id` (`BIGSERIAL`) watermark, delete only `id <= maxId`, and buffer Redis messages during cold load.
@@ -458,19 +439,8 @@ All jobs run asynchronously via BullMQ, emit progress (`0–100%` + `stage`) via
 
 ---
 
-## 14. Evaluation Checklist & Walkthrough Cheat Sheet
+## 13. Design Summary
 
-* [ ] **Auth & permissions (10 pts):** Server enforces `owner`, `editor`, `commenter`, `viewer` on REST, WS, comments, AI jobs, and share links.
-* [ ] **Canvas (15 pts):** Pan/zoom, 6 primitives, inline text edit, select/move/resize, connector follow, frame drag, and per-user undo/redo.
-* [ ] **Realtime sync & presence (20 pts):** 6+ browsers editing simultaneously with live cursors/names; exact eval hooks update live CRDT state with zero lost edits.
-* [ ] **Offline, reconnect & history (12 pts):** `y-indexeddb` offline edits merge cleanly; `BIGSERIAL`-watermark compaction and forward-diff restore work.
-* [ ] **Performance (8 pts):** 2,000-object board loads `<2s` and pans smoothly.
-* [ ] **Comments (5 pts):** Object-anchored threads, `@mentions`, and notifications function end-to-end.
-* [ ] **AI facilitator (20 pts):** Clustering, text-to-diagram, and board summary run async with progress, sync to all clients, and undo conditionally for everyone.
-* [ ] **Engineering (10 pts):** Automated tests pass, live deployment has `ENABLE_EVAL_HOOKS=true` and `/health`, public repo created post-brief with clean README.
-* [ ] **Bonus (+30 pts):** AI critique comments, voice-to-sticky, and 2-node Redis pub/sub (doc + awareness).
-
-### Walkthrough Quick Answers
 1. **How does the CRDT resolve a conflict?** Field-level `Y.Map` mutations mean concurrent edits to different fields (e.g. `text` and `x`) merge cleanly; same-field edits converge deterministically via Yjs Lamport timestamp + clientID LWW ordering; offline edits merge idempotently via state-vector exchange; `zIndex` avoids `Y.Array` duplicate IDs.
 2. **How are snapshots and updates stored?** Full `Y.encodeStateAsUpdate` binaries live in `board_snapshots.state_bytes` (`is_version` separates manual checkpoints from auto-compaction); incremental deltas live in `board_updates.update_bytes`. Compaction merges under a Redis lock up to `BIGSERIAL` watermark `maxId` and deletes only `id <= maxId`, so concurrent writes on another node are never lost.
 3. **How does the AI edit stay undoable for everyone?** Local `Ctrl+Z` tracks only `'local'` origin so users never undo peers. Each AI action lands as one atomic Yjs transaction (`origin: ai:<jobId>`) with a **commit-time** `ai_batches.undo_manifest` (`created_ids`, `mutated: [{ id, prev_fields, post_fields }]`). Clicking Undo runs an idempotent (`undone_at IS NULL`), field-conditional forward CRDT transaction (`origin: ai_undo:<jobId>`) so every client converges without clobbering later manual edits.

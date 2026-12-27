@@ -88,15 +88,8 @@ export function AuthPage({ user, onAuthenticated, onOpenBoard, onLogout }: AuthP
 
   if (!user) {
     return (
-      <div
-        style={{
-          height: '100vh',
-          display: 'grid',
-          placeItems: 'center',
-          background: 'var(--bg)',
-        }}
-      >
-        <div className="floating-panel" style={{ width: 380, padding: 28 }}>
+      <div className="auth-screen">
+        <div className="floating-panel modal-card" style={{ padding: 24 }}>
           <h1 style={{ margin: '0 0 6px', fontSize: 24 }}>Mirro</h1>
           <p style={{ margin: '0 0 20px', color: 'var(--muted)', fontSize: 13 }}>
             Realtime collaborative whiteboard with an AI facilitator
@@ -156,8 +149,17 @@ export function AuthPage({ user, onAuthenticated, onOpenBoard, onLogout }: AuthP
   }
 
   return (
-    <div style={{ height: '100vh', overflow: 'auto', padding: 32, maxWidth: 860, margin: '0 auto' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24 }}>
+    <div className="workspaces-page">
+      <div
+        style={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: 12,
+          marginBottom: 20,
+        }}
+      >
         <div>
           <h1 style={{ margin: 0, fontSize: 22 }}>Mirro Workspaces</h1>
           <div style={{ fontSize: 13, color: 'var(--muted)' }}>Signed in as {user.name}</div>
@@ -167,15 +169,15 @@ export function AuthPage({ user, onAuthenticated, onOpenBoard, onLogout }: AuthP
         </button>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '260px 1fr', gap: 20 }}>
-        <div className="floating-panel" style={{ padding: 14 }}>
+      <div className="workspaces-grid">
+        <div className="floating-panel" style={{ padding: 14, minWidth: 0 }}>
           <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 10 }}>Workspaces</div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 12 }}>
             {workspaces.map((ws) => (
               <button
                 key={ws.id}
                 className={`icon-btn ${selectedWs === ws.id ? 'active' : ''}`}
-                style={{ justifyContent: 'flex-start' }}
+                style={{ justifyContent: 'flex-start', overflow: 'hidden', textOverflow: 'ellipsis' }}
                 onClick={() => setSelectedWs(ws.id)}
               >
                 {ws.name}
@@ -195,20 +197,20 @@ export function AuthPage({ user, onAuthenticated, onOpenBoard, onLogout }: AuthP
           </div>
         </div>
 
-        <div className="floating-panel" style={{ padding: 16 }}>
+        <div className="floating-panel" style={{ padding: 16, minWidth: 0 }}>
           <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 12 }}>Boards</div>
-          <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 16 }}>
             <input
               placeholder="New board title"
               value={newBoardTitle}
               onChange={(e) => setNewBoardTitle(e.target.value)}
-              style={{ flex: 1, padding: '8px 10px', borderRadius: 8, border: '1px solid var(--border)', fontSize: 13 }}
+              style={{ flex: '1 1 180px', minWidth: 0, padding: '8px 10px', borderRadius: 8, border: '1px solid var(--border)', fontSize: 13 }}
             />
             <button className="primary-btn" disabled={!selectedWs} onClick={() => void handleCreateBoard()}>
               Create Board
             </button>
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: 10 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))', gap: 10 }}>
             {boards.map((b) => (
               <button
                 key={b.id}

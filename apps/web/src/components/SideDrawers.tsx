@@ -156,20 +156,7 @@ export function SideDrawers({
   };
 
   return (
-    <div
-      className="floating-panel"
-      style={{
-        position: 'fixed',
-        top: 68,
-        right: 12,
-        bottom: 12,
-        width: 320,
-        display: 'flex',
-        flexDirection: 'column',
-        zIndex: 30,
-        overflow: 'hidden',
-      }}
-    >
+    <div className="floating-panel side-drawer">
       <div
         style={{
           padding: '10px 14px',
@@ -462,9 +449,9 @@ export function SideDrawers({
                 }}
               >
                 <div
-                  className="floating-panel"
+                  className="floating-panel modal-card"
                   onClick={(e) => e.stopPropagation()}
-                  style={{ width: 340, padding: 20, textAlign: 'left' }}
+                  style={{ padding: 20, textAlign: 'left' }}
                 >
                   <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 8 }}>
                     Restore Version?

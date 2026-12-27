@@ -50,8 +50,10 @@ button {
 }
 
 input,
-textarea {
+textarea,
+select {
   font: inherit;
+  max-width: 100%;
 }
 
 .icon-btn {
@@ -67,6 +69,8 @@ textarea {
   color: var(--text);
   font-size: 13px;
   font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: background 0.12s ease, border-color 0.12s ease;
 }
 
@@ -94,10 +98,17 @@ textarea {
   color: #fff;
   font-size: 13px;
   font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .primary-btn:hover:not(:disabled) {
   background: #1d4ed8;
+}
+
+.primary-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .secondary-btn {
@@ -121,4 +132,275 @@ textarea {
   border-radius: 12px;
   box-shadow: 0 6px 20px rgba(15, 23, 42, 0.14);
   backdrop-filter: blur(8px);
+}
+
+/* --- Responsive layout helpers --- */
+.board-shell {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+}
+
+.topbar {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  right: 12px;
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 10px;
+  z-index: 20;
+}
+
+.topbar-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.topbar-menu-wrap {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.topbar-dropdown {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 40;
+  max-width: calc(100vw - 24px);
+}
+
+.board-toolbar {
+  position: fixed;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: calc(100vh - 100px);
+  max-height: calc(100dvh - 100px);
+  overflow-y: auto;
+  z-index: 20;
+}
+
+.board-toolbar-btn {
+  justify-content: space-between;
+  min-width: 88px;
+}
+
+.selection-bar {
+  position: fixed;
+  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  max-width: calc(100vw - 140px);
+  overflow-x: auto;
+  scrollbar-width: thin;
+  z-index: 20;
+}
+
+.side-drawer {
+  position: fixed;
+  top: 68px;
+  right: 12px;
+  bottom: 12px;
+  width: min(320px, calc(100vw - 24px));
+  display: flex;
+  flex-direction: column;
+  z-index: 30;
+  overflow: hidden;
+}
+
+.ai-toast {
+  position: fixed;
+  top: 68px;
+  left: 118px;
+  min-width: 240px;
+  max-width: min(340px, calc(100vw - 140px));
+  z-index: 75;
+}
+
+.modal-card {
+  width: min(380px, calc(100vw - 24px));
+  max-height: 85vh;
+  max-height: 85dvh;
+  overflow-y: auto;
+}
+
+.auth-screen {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  overflow-y: auto;
+  background: var(--bg);
+}
+
+.workspaces-page {
+  height: 100vh;
+  height: 100dvh;
+  overflow-y: auto;
+  padding: 24px 16px;
+  max-width: 900px;
+  margin: 0 auto;
+}
+
+.workspaces-grid {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  gap: 16px;
+}
+
+/* Laptop / narrow desktop: tighten spacing so topbar never clips */
+@media (max-width: 1280px) {
+  .topbar .icon-btn {
+    height: 30px;
+    padding: 0 7px;
+    font-size: 12px;
+  }
+
+  .topbar .primary-btn {
+    height: 30px;
+    padding: 0 10px;
+    font-size: 12px;
+  }
+
+  .topbar-object-count {
+    display: none;
+  }
+}
+
+/* Tablet & smaller laptops: wrap topbar cleanly without clipping menus */
+@media (max-width: 1024px) {
+  .topbar {
+    flex-wrap: wrap;
+    padding: 6px 8px;
+    gap: 6px;
+  }
+
+  .topbar-group,
+  .topbar-actions {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .topbar-brand {
+    display: none;
+  }
+
+  .topbar-status-text {
+    display: none;
+  }
+}
+
+/* Phones / narrow tablets */
+@media (max-width: 768px) {
+  .topbar {
+    top: 8px;
+    left: 8px;
+    right: 8px;
+    padding: 6px;
+    gap: 4px;
+  }
+
+  .topbar-menu-wrap {
+    position: static;
+  }
+
+  .topbar-dropdown {
+    left: 0;
+    right: 0;
+    top: calc(100% + 6px);
+    min-width: 0 !important;
+    max-width: none;
+  }
+
+  .topbar-actions {
+    width: 100%;
+    overflow-x: visible;
+  }
+
+  .topbar .icon-btn {
+    height: 28px;
+    padding: 0 6px;
+    font-size: 11px;
+  }
+
+  .board-toolbar {
+    left: 8px;
+    right: 8px;
+    bottom: 8px;
+    top: auto;
+    transform: none;
+    flex-direction: row;
+    max-height: none;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    padding: 4px;
+  }
+
+  .board-toolbar-btn {
+    min-width: auto;
+    padding: 0 10px;
+    height: 32px;
+    font-size: 12px;
+  }
+
+  .tool-key {
+    display: none;
+  }
+
+  .selection-bar {
+    bottom: 58px;
+    left: 8px;
+    right: 8px;
+    transform: none;
+    max-width: calc(100vw - 16px);
+    padding: 5px 8px;
+    gap: 6px;
+  }
+
+  .side-drawer {
+    top: 8px;
+    left: 8px;
+    right: 8px;
+    bottom: 58px;
+    width: auto;
+    z-index: 45;
+  }
+
+  .ai-toast {
+    top: auto;
+    bottom: 62px;
+    left: 8px;
+    right: 8px;
+    min-width: 0;
+    max-width: none;
+  }
+
+  .workspaces-grid {
+    grid-template-columns: 1fr;
+  }
 }

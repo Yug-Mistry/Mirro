@@ -52,9 +52,9 @@ flowchart LR
 | :--- | :--- | :--- |
 | `packages/shared` | — | Strict TS types, Zod schemas, WS message enums (`0/1/2`), CRDT origin helpers, `LAYER_RANK`, default object sizes/colors, RBAC capability helpers. |
 | `apps/web` | `5173` | Infinite Canvas 2D whiteboard, `rbush` spatial index, `TextWrapCache`, inline `<textarea>` editor, `y-indexeddb` offline persistence, per-user `Y.UndoManager`, templates (`Retro`, `User Journey`), clamped PNG/SVG/PDF export, AI/Comments/History drawers, and bonus Voice-to-Sticky. |
-| `apps/api` | `4000` | Auth (`jose` JWT + `bcryptjs`), owner-scoped workspaces, boards, share links, 4-role RBAC + IDOR enforcement, comments/`@mentions`/notifications, version history, AI job enqueue/status/undo, env-gated `/api/eval/*`, and `GET /health`. |
+| `apps/api` | `4000` | Auth (`jose` JWT + `bcryptjs`), owner-scoped workspaces, boards, share links, optional invite emails (`email.ts` via SMTP/Resend), 4-role RBAC + IDOR enforcement, comments/`@mentions`/notifications, version history, AI job enqueue/status/undo, env-gated `/api/eval/*`, and `GET /health`. |
 | `apps/sync` | `4001` | In-memory `Y.Doc` cache per board, WS server with RBAC enforcement, Redis 2-node pub/sub bridge, `BIGSERIAL`-watermark snapshot compaction, forward-diff version restore, commit-time AI undo manifest writer, `GET /health`, and `SIGTERM` flush. |
-| `apps/worker` | — | Async BullMQ worker (`mirro-ai-jobs`) running `cluster_stickies`, `text_to_diagram` (`dagre`), `summarize_board`, and bonus `critique_design` via `LLM_PROVIDER=mock|openai|gemini`. |
+| `apps/worker` | — | Async BullMQ worker (`mirro-ai-jobs`) running `cluster_stickies`, `text_to_diagram` (`dagre`), `summarize_board`, and bonus `critique_design` via `LLM_PROVIDER=mock|openai|gemini|groq`. |
 
 All backend services (`apps/api`, `apps/sync`, `apps/worker`) load the repository root `.env` explicitly; `apps/web` sets `envDir: '../..'` in `vite.config.ts`.
 
@@ -105,10 +105,11 @@ Clients hydrate `IndexeddbPersistence('mirro-board-' + boardId, doc)` and wait f
 
 ## 5. Multi-Node Redis Pub/Sub
 
-Each `apps/sync` instance generates a unique `originNodeId = randomUUID()` and bridges three Redis channels per board:
+Each `apps/sync` instance generates a unique `originNodeId = randomUUID()` and bridges four Redis channels per board:
 - `board:<boardId>:doc` — binary Yjs updates
 - `board:<boardId>:awareness` — ephemeral cursor/selection updates
 - `board:<boardId>:events` — `APP_EVENT` JSON frames
+- `board:<boardId>:roles` — live role update / socket revocation broadcasts
 
 Guards:
 - **Dedup & echo-loop guard:** Messages with `originNodeId === self` are ignored. Incoming remote doc updates apply with `origin: 'redis'`, broadcasting to local WS clients **without** re-persisting to Postgres or re-publishing to Redis.
@@ -148,14 +149,14 @@ sequenceDiagram
 ## 7. Async AI Facilitator & Collaborative Undo
 
 1. Client calls `POST /api/boards/:boardId/ai/jobs` with an `idempotency_key` (Postgres `UNIQUE (board_id, requested_by, idempotency_key)` deduplicates retries).
-2. `apps/worker` pulls the job from BullMQ, fetches live board objects from `apps/sync`, runs `LLM_PROVIDER=mock|openai|gemini` with Zod validation (1 retry on schema failure), runs deterministic collision-free layout (`dagre` for diagrams, cluster grid at `maxX + 120` for clustering/summary), and emits progress via `APP_EVENT`.
+2. `apps/worker` pulls the job from BullMQ, fetches live board objects from `apps/sync`, runs `LLM_PROVIDER=mock|openai|gemini|groq` with Zod validation (1 retry on schema failure), runs deterministic collision-free layout (`dagre` for diagrams, cluster grid at `maxX + 120` for clustering/summary), and emits progress via `APP_EVENT`.
 3. `apps/worker` calls `POST /internal/docs/:boardId/ai-commit`:
    - Idempotent: checks if `ai_batches` already exists for `job_id`.
    - Skips objects deleted while the LLM ran (no resurrection).
    - Captures **commit-time** `prev_fields` and `post_fields` into `ai_batches.undo_manifest`.
    - Applies all creates & updates in **one atomic Yjs transaction** tagged `origin: ai:<jobId>`.
 4. Clicking **Undo AI Edit** (`POST /api/boards/:boardId/ai/jobs/:jobId/undo`):
-   - Claims `UPDATE ai_batches SET undone_at = now(), undone_by = $2 WHERE job_id = $1 AND board_id = $2 AND undone_at IS NULL RETURNING undo_manifest`.
+   - Claims `UPDATE ai_batches SET undone_at = now(), undone_by = $3 WHERE job_id = $1 AND board_id = $2 AND undone_at IS NULL RETURNING undo_manifest`.
    - Applies a forward transaction (`origin: ai_undo:<jobId>`): deletes `created_ids` (clearing orphaned `parentFrameId` references), and reverts each mutated field **only if its live value still equals `post_fields`** so subsequent manual edits are preserved.
 
 ---
@@ -181,3 +182,13 @@ sequenceDiagram
 - Production startup rejects default `dev-only-*` secrets (`JWT_SECRET`, `SYNC_INTERNAL_SECRET`).
 - All board-scoped endpoints enforce IDOR checks (`comment.board_id`, `job.board_id`, `snapshot.board_id`, `notification.user_id`, `workspace.owner_id`).
 - `/api/eval/*` is mounted **only** when `ENABLE_EVAL_HOOKS === 'true'`.
+
+---
+
+## 10. Single-Container Cloud Deployment (Free Tier)
+
+For zero-cost PaaS deployment without a separate worker plan (`render.yaml`, `Dockerfile`, `infra/render-start.mjs`, `vercel.json`, `apps/web/vercel.json`):
+- **Vercel** hosts the static `apps/web` Vite SPA (with SPA rewrites to `/index.html`).
+- **Render Free (Docker)** runs `apps/sync` (`127.0.0.1:4001`), `apps/api` (`127.0.0.1:4000`), and `apps/worker` in a single container behind a zero-dependency Node HTTP/WS proxy that exposes `/ping` (no DB hit), `/health`, `/health/sync`, and `/ws/*` while returning `404` for public `/internal/*`.
+- **Neon** provides managed PostgreSQL (pooled URL at runtime, direct URL for `pnpm db:migrate`).
+- **Redis Cloud** provides managed Redis with `maxmemory-policy noeviction` for BullMQ and pub/sub.

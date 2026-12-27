@@ -100,39 +100,32 @@ export function BoardTopBar({
           : 'Connecting…';
 
   return (
-    <div
-      className="floating-panel"
-      style={{
-        position: 'fixed',
-        top: 12,
-        left: 12,
-        right: 12,
-        height: 48,
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        padding: '0 12px',
-        zIndex: 20,
-      }}
-    >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+    <div className="floating-panel topbar">
+      <div className="topbar-group">
         <button className="icon-btn" onClick={onBack}>
           ← Boards
         </button>
-        <span style={{ fontWeight: 700, fontSize: 15 }}>Mirro</span>
-        <span style={{ fontSize: 12, color: 'var(--muted)' }}>{objectCount} objects</span>
+        <span className="topbar-brand" style={{ fontWeight: 700, fontSize: 15 }}>
+          Mirro
+        </span>
+        <span className="topbar-object-count" style={{ fontSize: 12, color: 'var(--muted)', whiteSpace: 'nowrap' }}>
+          {objectCount} objects
+        </span>
         <span
+          title={statusLabel}
           style={{
             display: 'inline-flex',
             alignItems: 'center',
             gap: 6,
             fontSize: 12,
             fontWeight: 500,
-            padding: '3px 10px',
+            padding: '3px 8px',
             borderRadius: 999,
             background: 'var(--hover-bg)',
             color: 'var(--text)',
             border: '1px solid var(--border)',
+            whiteSpace: 'nowrap',
+            flexShrink: 0,
           }}
         >
           <span
@@ -141,13 +134,14 @@ export function BoardTopBar({
               height: 8,
               borderRadius: '50%',
               background: statusColor,
+              flexShrink: 0,
             }}
           />
-          {statusLabel}
+          <span className="topbar-status-text">{statusLabel}</span>
         </span>
       </div>
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+      <div className="topbar-actions">
         <button className="icon-btn" disabled={!canUndo} onClick={onUndo}>
           Undo
         </button>
@@ -155,7 +149,7 @@ export function BoardTopBar({
           Redo
         </button>
 
-        <div style={{ position: 'relative' }}>
+        <div className="topbar-menu-wrap">
           <button
             className={`icon-btn ${openMenu === 'templates' ? 'active' : ''}`}
             onClick={() => setOpenMenu((m) => (m === 'templates' ? null : 'templates'))}
@@ -164,11 +158,8 @@ export function BoardTopBar({
           </button>
           {openMenu === 'templates' && (
             <div
-              className="floating-panel"
+              className="floating-panel topbar-dropdown"
               style={{
-                position: 'absolute',
-                top: 40,
-                right: 0,
                 padding: 8,
                 minWidth: 250,
                 display: 'flex',
@@ -219,7 +210,7 @@ export function BoardTopBar({
           )}
         </div>
 
-        <div style={{ position: 'relative' }}>
+        <div className="topbar-menu-wrap">
           <button
             className={`icon-btn ${openMenu === 'export' ? 'active' : ''}`}
             onClick={() => setOpenMenu((m) => (m === 'export' ? null : 'export'))}
@@ -228,13 +219,10 @@ export function BoardTopBar({
           </button>
           {openMenu === 'export' && (
             <div
-              className="floating-panel"
+              className="floating-panel topbar-dropdown"
               style={{
-                position: 'absolute',
-                top: 40,
-                right: 0,
                 padding: 6,
-                minWidth: 130,
+                minWidth: 140,
                 display: 'flex',
                 flexDirection: 'column',
                 gap: 2,
@@ -352,7 +340,7 @@ export function BoardTopBar({
         </button>
 
         {boardRole === 'owner' && (
-          <div style={{ position: 'relative' }}>
+          <div className="topbar-menu-wrap">
             <button
               className="primary-btn"
               style={{ height: 32 }}
@@ -362,11 +350,8 @@ export function BoardTopBar({
             </button>
             {openMenu === 'share' && (
               <div
-                className="floating-panel"
+                className="floating-panel topbar-dropdown"
                 style={{
-                  position: 'absolute',
-                  top: 40,
-                  right: 0,
                   padding: 10,
                   minWidth: 260,
                   display: 'flex',
