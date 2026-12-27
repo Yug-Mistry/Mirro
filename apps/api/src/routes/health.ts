@@ -14,6 +14,11 @@ export async function healthRoutes(app: FastifyInstance): Promise<void> {
     redis.disconnect();
   });
 
+  app.get('/ping', async (_request, reply) => {
+    reply.header('cache-control', 'no-store');
+    return { ok: true };
+  });
+
   app.get('/health', async (_request, reply) => {
     const checks: { postgres: boolean; redis: boolean } = {
       postgres: false,

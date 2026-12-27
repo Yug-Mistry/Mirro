@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, getStoredToken, setStoredToken, type ApiUser } from './api/client';
 import { AuthPage } from './components/AuthPage';
 import { BoardPage } from './components/BoardPage';
+import { ServerWakeBanner } from './components/ServerWakeBanner';
 
 function parseRoute():
   | { view: 'home' }
@@ -104,18 +105,17 @@ export function App() {
     setRoute(parseRoute());
   };
 
+  let content: JSX.Element;
   if (loading) {
-    return (
-      <div style={{ height: '100vh', display: 'grid', placeItems: 'center', color: 'var(--muted)' }}>
+    content = (
+      <div style={{ height: '100dvh', display: 'grid', placeItems: 'center', color: 'var(--muted)' }}>
         Loading Mirro…
       </div>
     );
-  }
-
-  if (error) {
-    return (
-      <div style={{ height: '100vh', display: 'grid', placeItems: 'center' }}>
-        <div className="floating-panel" style={{ padding: 24, textAlign: 'center' }}>
+  } else if (error) {
+    content = (
+      <div style={{ height: '100dvh', display: 'grid', placeItems: 'center', padding: 16 }}>
+        <div className="floating-panel modal-card" style={{ padding: 24, textAlign: 'center' }}>
           <div style={{ color: 'var(--danger)', marginBottom: 12 }}>{error}</div>
           <button
             className="primary-btn"
@@ -129,10 +129,8 @@ export function App() {
         </div>
       </div>
     );
-  }
-
-  if (route.view === 'board' && token && user) {
-    return (
+  } else if (route.view === 'board' && token && user) {
+    content = (
       <BoardPage
         boardId={route.boardId}
         token={token}
@@ -140,29 +138,36 @@ export function App() {
         onBack={() => navigate('/')}
       />
     );
+  } else {
+    content = (
+      <AuthPage
+        user={user}
+        onAuthenticated={(u, t) => {
+          setStoredToken(t);
+          setToken(t);
+          setUser(u);
+        }}
+        onOpenBoard={(boardId, overrideToken) => {
+          if (overrideToken) {
+            setStoredToken(overrideToken);
+            setToken(overrideToken);
+          }
+          navigate(`/boards/${encodeURIComponent(boardId)}`);
+        }}
+        onLogout={() => {
+          setStoredToken(null);
+          setToken(null);
+          setUser(null);
+          navigate('/');
+        }}
+      />
+    );
   }
 
   return (
-    <AuthPage
-      user={user}
-      onAuthenticated={(u, t) => {
-        setStoredToken(t);
-        setToken(t);
-        setUser(u);
-      }}
-      onOpenBoard={(boardId, overrideToken) => {
-        if (overrideToken) {
-          setStoredToken(overrideToken);
-          setToken(overrideToken);
-        }
-        navigate(`/boards/${encodeURIComponent(boardId)}`);
-      }}
-      onLogout={() => {
-        setStoredToken(null);
-        setToken(null);
-        setUser(null);
-        navigate('/');
-      }}
-    />
+    <>
+      <ServerWakeBanner />
+      {content}
+    </>
   );
 }

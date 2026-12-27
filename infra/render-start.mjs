@@ -89,7 +89,17 @@ const server = http.createServer((req, res) => {
 
   // Lightweight liveness endpoint — does NOT query Neon Postgres (protects 100 CU-hrs/mo)
   if (url.pathname === '/ping') {
-    res.writeHead(200, { 'content-type': 'application/json' });
+    const corsHeaders = {
+      'access-control-allow-origin': '*',
+      'access-control-allow-methods': 'GET, OPTIONS',
+      'cache-control': 'no-store',
+    };
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204, corsHeaders);
+      res.end();
+      return;
+    }
+    res.writeHead(200, { ...corsHeaders, 'content-type': 'application/json' });
     res.end(JSON.stringify({ ok: true }));
     return;
   }
